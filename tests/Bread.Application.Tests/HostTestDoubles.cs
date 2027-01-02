@@ -321,9 +321,18 @@ internal sealed class FakeMaskingService : IHidMaskingService
 
     public IReadOnlyList<HidMaskingRule> Rules => _rules;
 
+    public IReadOnlyList<HidShimProcessCandidate> ProcessSuggestions { get; set; } =
+        Array.Empty<HidShimProcessCandidate>();
+
     public int ApplyCount { get; private set; }
 
+    public int RefreshProxyPathCount { get; private set; }
+
     public bool Disposed { get; private set; }
+
+    public void RefreshProxyPath() => RefreshProxyPathCount++;
+
+    public IReadOnlyList<HidShimProcessCandidate> FindRunningProcessSuggestions() => ProcessSuggestions;
 
     public void SetRules(IEnumerable<HidMaskingRule> rules)
     {
@@ -348,6 +357,85 @@ internal sealed class FakeMaskingService : IHidMaskingService
     }
 
     public void Dispose() => Disposed = true;
+}
+
+internal sealed class FakeDeviceCleanupService : IDeviceCleanupService
+{
+    public DeviceInventorySnapshot Inventory { get; set; } = DeviceInventorySnapshot.Empty;
+
+    public DeviceRemovalResult? GhostResult { get; set; }
+
+    public DeviceRemovalResult? DuplicateResult { get; set; }
+
+    public string? DuplicateBackupPath { get; set; }
+
+    public Exception? ScanException { get; set; }
+
+    public Exception? RemovalException { get; set; }
+
+    public int ScanCount { get; private set; }
+
+    public List<DeviceInventoryEntry> RemovedGhosts { get; } = new();
+
+    public List<(DeviceInventoryEntry Entry, bool Confirmed)> RemovedDuplicates { get; } = new();
+
+    public DeviceInventorySnapshot Scan()
+    {
+        ScanCount++;
+        if (ScanException is not null)
+        {
+            throw ScanException;
+        }
+
+        return Inventory;
+    }
+
+    public DeviceInventorySnapshot GetInventory() => Scan();
+
+    public DeviceRemovalResult RemoveGhost(DeviceInventoryEntry entry)
+    {
+        RemovedGhosts.Add(entry);
+        if (RemovalException is not null)
+        {
+            throw RemovalException;
+        }
+
+        if (GhostResult is not null)
+        {
+            return GhostResult;
+        }
+
+        Inventory = DeviceInventorySnapshot.Classify(
+            Inventory.Entries.Where(candidate =>
+                !string.Equals(candidate.InstanceId, entry.InstanceId, StringComparison.OrdinalIgnoreCase)));
+        return DeviceRemovalResult.Ok($"Removed ghost device '{entry.DisplayName}'.");
+    }
+
+    public DeviceRemovalResult RemoveActiveDuplicate(DeviceInventoryEntry entry, bool confirmed)
+    {
+        RemovedDuplicates.Add((entry, confirmed));
+        if (RemovalException is not null)
+        {
+            throw RemovalException;
+        }
+
+        if (!confirmed)
+        {
+            return DeviceRemovalResult.Fail("Active duplicate removal requires explicit confirmation.");
+        }
+
+        if (DuplicateResult is not null)
+        {
+            return DuplicateResult;
+        }
+
+        Inventory = DeviceInventorySnapshot.Classify(
+            Inventory.Entries.Where(candidate =>
+                !string.Equals(candidate.InstanceId, entry.InstanceId, StringComparison.OrdinalIgnoreCase)));
+        return DeviceRemovalResult.Ok(
+            $"Removed active duplicate '{entry.DisplayName}'.",
+            DuplicateBackupPath);
+    }
 }
 
 internal sealed class FakeProcessSource : IRunningProcessDetailsSource
@@ -500,6 +588,7 @@ internal sealed class HostFixture : IDisposable
         Monitor = new FakeInputMonitor();
         Bus = new FakeInputBus();
         Masking = new FakeMaskingService();
+        DeviceCleanup = new FakeDeviceCleanupService();
         Processes = new FakeProcessSource();
         Time = new ManualTimerProvider();
         Monitor.TimestampProvider = () => Time.GetTimestamp();
@@ -529,6 +618,8 @@ internal sealed class HostFixture : IDisposable
 
     public FakeMaskingService Masking { get; }
 
+    public FakeDeviceCleanupService DeviceCleanup { get; }
+
     public FakeProcessSource Processes { get; }
 
     public ManualTimerProvider Time { get; }
@@ -543,7 +634,10 @@ internal sealed class HostFixture : IDisposable
         ILoggerFactory? loggerFactory = null,
         IGamepadInputSource? gamepadSource = null,
         IKeyboardOutput? keyboardOutput = null,
-        Bread.Application.Integrations.IExternalInputTransport? integrationTransport = null)
+        Bread.Application.Integrations.IExternalInputTransport? integrationTransport = null,
+        IHidShimInstaller? hidShimInstaller = null,
+        IDeviceCleanupService? deviceCleanupService = null,
+        bool includeDeviceCleanup = true)
     {
         return new BreadHost(
             options ?? Options,
@@ -556,7 +650,9 @@ internal sealed class HostFixture : IDisposable
             loggerFactory,
             gamepadSource,
             keyboardOutput,
-            integrationTransport);
+            integrationTransport,
+            hidShimInstaller,
+            deviceCleanupService ?? (includeDeviceCleanup ? DeviceCleanup : null));
     }
 
     public FakeVirtualGamepad CreateGamepad(uint userIndex)

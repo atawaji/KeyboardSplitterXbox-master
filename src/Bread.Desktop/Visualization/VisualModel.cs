@@ -51,6 +51,8 @@ public sealed class VisualModelPart
     private readonly Matrix3D _localStaticMatrix;
     private Vector3D _travelOffset;
     private double _pressAngle;
+    private double _stickX;
+    private double _stickY;
     private Matrix3D _fullMatrix = Matrix3D.Identity;
     private bool _isVisible = true;
 
@@ -165,6 +167,25 @@ public sealed class VisualModelPart
         Changed?.Invoke();
     }
 
+    /// <summary>
+    /// Tilts a stick pivot part by a normalized 2D deflection vector (each axis -1..1).
+    /// Child parts (shaft, cap) inherit the rotation through the transform hierarchy.
+    /// </summary>
+    public void SetStick(double x, double y)
+    {
+        x = Math.Clamp(x, -1.0, 1.0);
+        y = Math.Clamp(y, -1.0, 1.0);
+        if (_stickX == x && _stickY == y)
+        {
+            return;
+        }
+
+        _stickX = x;
+        _stickY = y;
+        RefreshTransforms(new HashSet<VisualModelPart>());
+        Changed?.Invoke();
+    }
+
     /// <summary>Shows or hides the part's geometry in the scene.</summary>
     public void SetVisible(bool visible)
     {
@@ -208,6 +229,18 @@ public sealed class VisualModelPart
         if (Info.TriggerMax > 0.0)
         {
             matrix = Matrix3D.Multiply(matrix, Matrix3D.RotationX(_pressAngle));
+        }
+
+        if ((_stickX != 0.0 || _stickY != 0.0) && Info.StickMax > 0.0)
+        {
+            var maxDegrees = Info.StickMax * (180.0 / Math.PI);
+            // Positive Y pushes the stick toward the top of the controller (-Z); positive X
+            // pushes it to the right (+X). RotationX(+deg) tips toward +Z and RotationZ(+deg)
+            // tips toward -X, so both angles are negated.
+            var tilt = Matrix3D.Multiply(
+                Matrix3D.RotationX(-_stickY * maxDegrees),
+                Matrix3D.RotationZ(-_stickX * maxDegrees));
+            matrix = Matrix3D.Multiply(matrix, tilt);
         }
 
         return matrix;

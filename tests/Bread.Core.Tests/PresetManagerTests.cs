@@ -22,10 +22,14 @@ public class PresetManagerTests
         Assert.Throws<ArgumentException>(() => new PresetManager(" "));
 
         using var temp = new TempDirectory();
-        var manager = new PresetManager(temp.File("splitter_presets.xml"));
+        var manager = new PresetManager(temp.File(PresetManager.PresetsFileName));
 
-        Assert.Equal(temp.File("splitter_presets.xml"), manager.PresetsFilePath);
+        Assert.Equal(temp.File("splitter_presets.breadctrl"), manager.PresetsFilePath);
         Assert.Equal(temp.File(PresetManager.BackupFileName), manager.BackupFilePath);
+        Assert.Equal("splitter_presets_backup.breadctrl", PresetManager.BackupFileName);
+
+        var xmlManager = new PresetManager(temp.File("legacy_splitter_presets.xml"));
+        Assert.Equal(temp.File("legacy_splitter_presets_backup.xml"), xmlManager.BackupFilePath);
     }
 
     [Fact]
@@ -40,7 +44,8 @@ public class PresetManagerTests
         Assert.True(result);
         Assert.Null(manager.LastLoadError);
         Assert.Single(manager.Presets);
-        Assert.Same(Preset.Default, manager.Presets[0]);
+        Assert.NotSame(Preset.Default, manager.Presets[0]);
+        Assert.Equal("default", manager.Presets[0].Name);
         Assert.Equal(SlotInvalidationReason.None, slot.InvalidateReason);
     }
 
@@ -94,9 +99,10 @@ public class PresetManagerTests
         Assert.True(File.Exists(manager.BackupFilePath));
         Assert.Equal(badContent, File.ReadAllText(manager.BackupFilePath, Encoding.Unicode));
 
-        // Malformed content is replaced in memory by the built-in presets.
+        // Malformed content is replaced in memory by an editable default preset.
         Assert.Single(manager.Presets);
-        Assert.Same(Preset.Default, manager.Presets[0]);
+        Assert.NotSame(Preset.Default, manager.Presets[0]);
+        Assert.Equal("default", manager.Presets[0].Name);
     }
 
     [Fact]
@@ -104,7 +110,7 @@ public class PresetManagerTests
     {
         using var temp = new TempDirectory();
         var path = temp.File("splitter_presets.xml");
-        var backupPath = temp.File(PresetManager.BackupFileName);
+        var backupPath = PresetRepository.DeriveBackupPath(path);
         File.WriteAllText(path, "<bad>", Encoding.Unicode);
         File.WriteAllText(backupPath, "original backup", Encoding.Unicode);
 
@@ -142,7 +148,7 @@ public class PresetManagerTests
     }
 
     [Fact]
-    public void Save_AndSaveAs_WriteUtf16FileWithoutProtectedPreset()
+    public void Save_AndSaveAs_WriteUtf16FileKeepingEditableDefaultPreset()
     {
         using var temp = new TempDirectory();
         var path = temp.File("splitter_presets.xml");
@@ -166,7 +172,7 @@ public class PresetManagerTests
     }
 
     [Fact]
-    public void AddPreset_RejectsNull_AndDeletePreset_RefusesProtectedPreset()
+    public void AddPreset_RejectsNull_AndDeletePreset_AllowsDefaultRemoval()
     {
         using var temp = new TempDirectory();
         var manager = new PresetManager(temp.File("splitter_presets.xml"));
@@ -174,28 +180,30 @@ public class PresetManagerTests
         Assert.Throws<ArgumentNullException>(() => manager.AddPreset(null!));
         Assert.Throws<ArgumentNullException>(() => manager.DeletePreset(null!));
 
-        Assert.False(manager.DeletePreset(manager.Presets[0]));
-        Assert.Single(manager.Presets);
-
-        // A foreign preset instance with a protected name is refused as well.
+        // Presets not present in the library cannot be deleted.
         Assert.False(manager.DeletePreset(new Preset { Name = "DeFaUlT" }));
         Assert.False(manager.DeletePreset(new Preset { Name = "Default" }));
+
+        // The default preset is editable and removable like any other preset.
+        Assert.True(manager.DeletePreset(manager.Presets[0]));
+        Assert.Empty(manager.Presets);
+        Assert.False(manager.DeletePreset(manager.Presets.FirstOrDefault() ?? new Preset()));
 
         var custom = CreateCustomPreset();
         manager.AddPreset(custom);
         Assert.True(manager.DeletePreset(custom));
         Assert.False(manager.DeletePreset(custom));
-        Assert.Single(manager.Presets);
+        Assert.Empty(manager.Presets);
     }
 
     [Fact]
-    public void IsProtectedPreset_IsCaseInsensitive()
+    public void IsProtectedPreset_AlwaysFalseForEditableLibrary()
     {
         using var temp = new TempDirectory();
         var manager = new PresetManager(temp.File("splitter_presets.xml"));
 
-        Assert.True(manager.IsProtectedPreset("default"));
-        Assert.True(manager.IsProtectedPreset("DEFAULT"));
+        Assert.False(manager.IsProtectedPreset("default"));
+        Assert.False(manager.IsProtectedPreset("DEFAULT"));
         Assert.False(manager.IsProtectedPreset("MyGame"));
         Assert.False(manager.IsProtectedPreset(null));
     }
@@ -208,19 +216,26 @@ public class PresetManagerTests
         var custom = CreateCustomPreset("MyGame");
         manager.AddPreset(custom);
 
-        Assert.Same(Preset.Default, manager.FindPreset("DeFaUlT"));
+        var defaultPreset = manager.FindPreset("DeFaUlT");
+        Assert.NotNull(defaultPreset);
+        Assert.NotSame(Preset.Default, defaultPreset);
+        Assert.Equal("default", defaultPreset!.Name);
         Assert.Same(custom, manager.FindPreset("mygame"));
         Assert.Null(manager.FindPreset("missing"));
     }
 
     [Fact]
-    public void IsPresetChanged_ProtectedPreset_AlwaysFalse()
+    public void IsPresetChanged_DefaultPresetIsTrackedLikeAnyOtherPreset()
     {
         using var temp = new TempDirectory();
         var manager = new PresetManager(temp.File("splitter_presets.xml"));
+        var defaultPreset = manager.Presets[0];
 
-        Assert.False(manager.IsPresetChanged(Preset.Default));
-        Assert.False(manager.IsPresetChanged(new Preset { Name = "Default" }));
+        Assert.True(manager.IsPresetChanged(defaultPreset));
+        manager.Save();
+        Assert.False(manager.IsPresetChanged(defaultPreset));
+        defaultPreset.Buttons[0].Key = InputKey.Q;
+        Assert.True(manager.IsPresetChanged(defaultPreset));
     }
 
     [Fact]

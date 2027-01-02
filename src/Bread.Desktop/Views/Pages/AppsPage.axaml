@@ -1,0 +1,109 @@
+<UserControl x:Class="Bread.Desktop.Views.Pages.AppsPage"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Bread.Desktop.Controls"
+             xmlns:shadui="clr-namespace:ShadUI;assembly=ShadUI"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <Grid Margin="{StaticResource PageContentPadding}"
+          MaxWidth="{StaticResource PageContentMaxWidth}"
+          HorizontalAlignment="Stretch">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Classes="PageHeader">
+            <TextBlock Classes="PageTitleText" Text="Apps" />
+            <TextBlock Classes="PageSubtitleText"
+                          Text="First-party Bread apps run standalone and connect to Bread only through the local integrations bridge. Launch an installed app, open its folder, or build it from a development checkout." />
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                      ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <ItemsControl ItemsSource="{Binding Apps.Apps}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Classes="SectionCard">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse Width="9"
+                                                 Height="9"
+                                                 Margin="0,0,8,0"
+                                                 VerticalAlignment="Center"
+                                                 Classes="StatusDot Accent"
+                                                 Classes.Ok="{Binding HasExecutable}" />
+                                        <TextBlock Classes="SectionTitleText"
+                                                      VerticalAlignment="Center"
+                                                      Text="{Binding Name}" />
+                                        <Border Classes="StatusPill" Margin="12,0,0,0">
+                                            <TextBlock Classes="StatusPillText"
+                                                          Text="{Binding StatusText}" />
+                                        </Border>
+                                    </StackPanel>
+
+                                    <TextBlock Margin="0,8,0,0"
+                                                  Classes="SectionBodyText"
+                                                  TextWrapping="Wrap"
+                                                  Text="{Binding Summary}" />
+
+                                    <Border Classes="SectionDivider" />
+
+                                    <TextBlock Classes="MetricLabel"
+                                                  Text="Executable" />
+                                    <TextBlock Classes="MonoText"
+                                                  Margin="0,4,0,0"
+                                                  TextTrimming="CharacterEllipsis"
+                                                  Text="{Binding ExecutablePathText}"
+                                                  ToolTip.Tip="{Binding ExecutablePathText}" />
+
+                                    <StackPanel Classes="ActionRow">
+                                        <Button Content="{Binding LaunchText}"
+                                                Command="{Binding LaunchCommand}"
+                                                shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Play24}"
+                                                ToolTip.Tip="Launch this app. It connects to Bread through the integrations bridge and needs approval on the Integrations page."
+                                                Classes="Primary" />
+                                        <Button Content="Open folder"
+                                                Command="{Binding OpenFolderCommand}"
+                                                shadui:ButtonAssist.Icon="{controls:SymbolIconExtension Link24}"
+                                                ToolTip.Tip="Open the app folder next to Bread or in the development checkout."
+                                                Classes="Secondary" />
+                                        <Button Content="Build"
+                                                Command="{Binding BuildCommand}"
+                                                shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowDownload24}"
+                                                ToolTip.Tip="Build and publish the app from the local development checkout into the Bread Apps folder."
+                                                Classes="Secondary" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <TextBlock Classes="SectionTitleText"
+                                      Text="How apps connect" />
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      TextWrapping="Wrap"
+                                      Text="BreadBox Aim runs in its own process and never injects input directly. It asks Bread's integrations bridge for pad and state access, and you approve each session on the Integrations page." />
+                        <TextBlock Margin="0,8,0,0"
+                                      Classes="SectionBodyText"
+                                      TextWrapping="Wrap"
+                                      Text="Apps must run at the same integrity level as Bread. If Bread is elevated, launch the app from Bread so it inherits the same privileges, then approve it." />
+                        <StackPanel Classes="ActionRow">
+                            <Button Content="Open Integrations"
+                                    Command="{Binding NavigateCommand}"
+                                    CommandParameter="Integrations"
+                                    shadui:ButtonAssist.Icon="{controls:SymbolIconExtension PlugConnected24}"
+                                    ToolTip.Tip="Review the bridge status and approve the app's connection."
+                                    Classes="Secondary" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

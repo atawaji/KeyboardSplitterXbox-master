@@ -17,6 +17,7 @@ using Bread.Core.Services;
 using Bread.Core.Testing;
 using Bread.Application.Integrations;
 using Bread.Core.Translation;
+using Bread.Infrastructure.Devices;
 using Bread.Infrastructure.HidMaestro;
 using Bread.Infrastructure.Keyboard;
 using Bread.Infrastructure.Masking;
@@ -36,6 +37,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
     private readonly IInputMonitor _monitor;
     private readonly IXInputBus _xinputBus;
     private readonly IHidMaskingService? _maskingService;
+    private readonly IHidShimInstaller? _hidShimInstaller;
+    private readonly IDeviceCleanupService? _deviceCleanupService;
     private readonly IRunningProcessSource _processSource;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<BreadHost>? _logger;
@@ -146,7 +149,9 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
         ILoggerFactory? loggerFactory = null,
         IGamepadInputSource? gamepadSource = null,
         IKeyboardOutput? keyboardOutput = null,
-        IExternalInputTransport? integrationTransport = null)
+        IExternalInputTransport? integrationTransport = null,
+        IHidShimInstaller? hidShimInstaller = null,
+        IDeviceCleanupService? deviceCleanupService = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(monitor);
@@ -211,6 +216,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
         _monitor = monitor;
         _xinputBus = xinputBus;
         _maskingService = maskingService;
+        _hidShimInstaller = hidShimInstaller ?? maskingService as IHidShimInstaller;
+        _deviceCleanupService = deviceCleanupService;
         _processSource = processSource ?? new RunningProcessSource(loggerFactory?.CreateLogger<RunningProcessSource>());
         _timeProvider = timeProvider ?? TimeProvider.System;
         _logger = loggerFactory?.CreateLogger<BreadHost>();
@@ -314,6 +321,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
             StateBurst = options.IntegrationStateBurst,
             MaxConnections = options.IntegrationMaxConnections,
             TargetProcess = options.IntegrationsTargetProcess,
+            SessionScopedClientIdPrefixes = options.IntegrationSessionScopedClientIdPrefixes,
+            SessionScopedClientPredicate = options.IntegrationSessionScopedClientPredicate,
         };
         _integrations = new IntegrationBridgeService(
             integrationOptions,
@@ -1047,7 +1056,8 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
     public DeviceAssignmentResult SetDeviceAssignmentLayer(uint slotNumber, string deviceKey, string? mappingProfileId)
     {
         ThrowIfDisposed();
-        return MutateDeviceAssignments(candidate => candidate.SetLayer(slotNumber, deviceKey, mappingProfileId));
+        var result = MutateDeviceAssignments(candidate => candidate.SetLayer(slotNumber, deviceKey, mappingProfileId));
+        return result;
     }
 
     /// <summary>Adds or replaces a reusable device group.</summary>
@@ -1133,9 +1143,12 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
                 _logger?.LogWarning(exception, "Persisting device assignments failed");
                 return DeviceAssignmentResult.Fail($"Device assignments could not be saved: {exception.Message}");
             }
-
-            Splitter.RefreshAssignedDevices();
         }
+
+        // Call into the splitter outside _mappingSync: the splitter worker calls back into the
+        // host axis/allocation sinks while holding its process lock, so acquiring that lock
+        // here while holding _mappingSync would invert the lock order and deadlock.
+        Splitter.RefreshAssignedDevices();
 
         if (EmulationManager.IsEmulationStarted)
         {
@@ -1580,6 +1593,22 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
 
     public IHidMaskingService? Masking => _maskingService;
 
+    /// <summary>
+    /// Gets the first-party hidshim helper installer when the masking service supports
+    /// installation, update and rollback.
+    /// </summary>
+    public IHidShimInstaller? HidShimInstaller => _hidShimInstaller;
+
+    /// <summary>
+    /// Gets the device inventory/cleanup service when this host was composed with one.
+    /// Ghost/offline devices may be offered for removal directly; active duplicates require
+    /// explicit per-device confirmation and a backup inventory.
+    /// </summary>
+    public IDeviceCleanupService? DeviceCleanup => _deviceCleanupService;
+
+    /// <summary>Alias for <see cref="DeviceCleanup"/>.</summary>
+    public IDeviceCleanupService? DeviceCleanupService => _deviceCleanupService;
+
     public bool IsInputRunning => InputManager.IsRunning;
 
     public bool IsEmulationStarted => EmulationManager.IsEmulationStarted;
@@ -2006,13 +2035,15 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
         try
         {
             var monitor = new RawInputMonitor(loggerFactory?.CreateLogger<RawInputMonitor>());
-            IHidMaskingService? masking = options.EnableHidMasking
+            HidShimMaskingService? masking = options.EnableHidMasking
                 ? new HidShimMaskingService(
                     options.HidShimOptions,
                     loggerFactory?.CreateLogger<HidShimMaskingService>())
                 : null;
             var gamepadSource = new XInputGamepadSource(loggerFactory?.CreateLogger<XInputGamepadSource>());
             var keyboardOutput = new WindowsKeyboardOutput(loggerFactory?.CreateLogger<WindowsKeyboardOutput>());
+            var deviceCleanup = new WindowsDeviceCleanupService(
+                logger: loggerFactory?.CreateLogger<WindowsDeviceCleanupService>());
             return new BreadHost(
                 options,
                 monitor,
@@ -2021,7 +2052,9 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
                 masking,
                 loggerFactory: loggerFactory,
                 gamepadSource: gamepadSource,
-                keyboardOutput: keyboardOutput);
+                keyboardOutput: keyboardOutput,
+                hidShimInstaller: masking,
+                deviceCleanupService: deviceCleanup);
         }
         catch
         {
@@ -2412,7 +2445,6 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
             _deviceAssignments.PruneSlots(EmulationManager.Slots.Select(slot => slot.SlotNumber));
             _deviceRoutingSnapshot = _deviceAssignments.Clone();
             ResetAllDeviceLayerExecutorsLocked();
-            Splitter.RefreshAssignedDevices();
             if (FindSlot(_selectedSlot) is null && EmulationManager.Slots.FirstOrDefault() is { } fallback)
             {
                 var previousProfile = _mappingExecutor.Profile;
@@ -2427,6 +2459,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
             }
         }
 
+        Splitter.RefreshAssignedDevices();
         RaiseStateChanged();
         return true;
     }
@@ -4287,7 +4320,6 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
                 _deviceAssignments.PruneSlots(existing);
                 _deviceRoutingSnapshot = _deviceAssignments.Clone();
                 ResetAllDeviceLayerExecutorsLocked();
-                Splitter.RefreshAssignedDevices();
                 PruneControllerTestSlotsLocked(existing);
                 if (removedAssignments.Count > 0 || selectedChanged || _deviceAssignments.Slots.Count > 0)
                 {
@@ -4295,6 +4327,7 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
                 }
             }
 
+            Splitter.RefreshAssignedDevices();
             PublishIdleTestFrames(InputStateStore.CreateSnapshot(), _timeProvider.GetTimestamp());
             if (selectedChanged)
             {
@@ -4361,7 +4394,6 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
             {
                 _deviceRoutingSnapshot = _deviceAssignments.Clone();
                 ResetAllDeviceLayerExecutorsLocked();
-                Splitter.RefreshAssignedDevices();
                 slotsChanged = true;
             }
 
@@ -4369,6 +4401,11 @@ public sealed class BreadHost : ObservableObject, IDisposable, IPresetAxisSink, 
             {
                 PersistMappingDocument();
             }
+        }
+
+        if (slotsChanged)
+        {
+            Splitter.RefreshAssignedDevices();
         }
 
         if (e.Action is NotifyCollectionChangedAction.Add

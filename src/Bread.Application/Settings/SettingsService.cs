@@ -97,13 +97,20 @@ public sealed class SettingsService
         }
 
         Changed?.Invoke(this, normalized);
-        var restartRequired = RequiresRestart(previous, normalized);
+        var performanceRestart = PerformanceRequiresRestart(previous, normalized);
+        var renderingRestart = RenderingRequiresRestart(previous, normalized);
+        var restartRequired = performanceRestart || renderingRestart;
         var message = liveWarning is null
             ? "Settings saved."
             : $"Settings saved. {liveWarning}";
-        if (restartRequired)
+        if (performanceRestart)
         {
             message += " Performance changes take effect the next time Bread starts.";
+        }
+
+        if (renderingRestart)
+        {
+            message += " Graphics renderer changes take effect the next time Bread starts.";
         }
 
         return new SettingsSaveResult(true, message, Array.Empty<string>(), restartRequired);
@@ -163,11 +170,20 @@ public sealed class SettingsService
         };
     }
 
-    /// <summary>True when a change only takes effect on the next host composition.</summary>
+    /// <summary>
+    /// True when a change only takes effect on the next host composition or the next Bread
+    /// process start (performance pipeline or graphics renderer preferences).
+    /// </summary>
     public static bool RequiresRestart(AppSettings previous, AppSettings next)
     {
         ArgumentNullException.ThrowIfNull(previous);
         ArgumentNullException.ThrowIfNull(next);
+        return PerformanceRequiresRestart(previous, next)
+            || RenderingRequiresRestart(previous, next);
+    }
+
+    private static bool PerformanceRequiresRestart(AppSettings previous, AppSettings next)
+    {
         var left = previous.Performance;
         var right = next.Performance;
         return left.ProcessingMode != right.ProcessingMode
@@ -175,6 +191,9 @@ public sealed class SettingsService
             || left.MovementQueueCapacity != right.MovementQueueCapacity
             || left.StuckKeyTimeoutSeconds != right.StuckKeyTimeoutSeconds;
     }
+
+    private static bool RenderingRequiresRestart(AppSettings previous, AppSettings next) =>
+        previous.Rendering.UseDedicatedGpu != next.Rendering.UseDedicatedGpu;
 
     /// <summary>Applies performance preferences to a host under construction (helper for tests/callers).</summary>
     public static SplitterOptions BuildSplitterOptions(AppSettings settings) => settings.BuildSplitterOptions();

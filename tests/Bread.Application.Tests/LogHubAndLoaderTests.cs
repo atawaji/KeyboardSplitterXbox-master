@@ -128,8 +128,13 @@ public class LogHubAndLoaderTests
         File.WriteAllText(jsonPath, PresetJsonSerializer.ToJson(preset));
         File.WriteAllText(xmlPath, SerializeXml(preset, "preset"));
 
+        var binaryPath = temp.File("preset.breadctrl");
+        new Bread.Core.Preset.PresetData().Serialize(binaryPath);
+
         Assert.Equal("sample", PresetFileLoader.Load(jsonPath).Name);
         Assert.Equal("sample", PresetFileLoader.Load(xmlPath).Name);
+        Assert.Equal("default", PresetFileLoader.Load(binaryPath).Name);
+        Assert.Throws<InvalidOperationException>(() => PresetFileLoader.ParseBytes(new byte[] { 1, 2, 3 }, "bad.breadctrl"));
 
         var missing = Assert.Throws<FileNotFoundException>(() => PresetFileLoader.Load(temp.File("missing.json")));
         Assert.Contains("missing.json", missing.Message);

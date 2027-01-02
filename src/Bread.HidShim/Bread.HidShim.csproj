@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- First-party hidshim-compatible CLI helper shipped with Bread. -->
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <RootNamespace>Bread.HidShim</RootNamespace>
+    <AssemblyName>hidshim</AssemblyName>
+    <IsWindowsDesktop>false</IsWindowsDesktop>
+    <Platforms>x64;ARM64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <Target Name="GenerateHidShimManifest" AfterTargets="Build">
+    <Exec Command="&quot;$(TargetDir)$(AssemblyName).exe&quot; manifest --output &quot;$(TargetDir)hidshim.manifest.json&quot;" />
+  </Target>
+
+</Project>

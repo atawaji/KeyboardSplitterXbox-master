@@ -6,14 +6,35 @@ namespace Bread.Aim.Core;
 /// <summary>Default client identity and options used when connecting to Bread.</summary>
 public static class BreadBridgeDefaults
 {
+    /// <summary>Legacy fixed client id kept for compatibility; live sessions use a randomized id.</summary>
     public const string ClientId = "breadbox.aim";
+
+    /// <summary>Base display name used for every BreadBox Aim session.</summary>
     public const string ClientName = "BreadBox Aim";
+
+    /// <summary>Prefix shared by every per-session client id.</summary>
+    public const string SessionClientIdPrefix = "breadbox.aim.";
 
     public static IReadOnlyList<string> Capabilities { get; } = new[]
     {
         Bread.Integrations.Protocol.Capabilities.PadFull,
         Bread.Integrations.Protocol.Capabilities.StateRead,
     };
+
+    /// <summary>
+    /// Creates a fresh, protocol-valid client id and display name for one process session.
+    /// Bread scopes approval for these ids to the live connection only.
+    /// </summary>
+    public static BreadSessionIdentity CreateSessionIdentity()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..12];
+        return new BreadSessionIdentity(
+            SessionClientIdPrefix + suffix,
+            $"{ClientName} ({suffix})");
+    }
+
+    /// <summary>Alias for <see cref="CreateSessionIdentity"/>.</summary>
+    public static BreadSessionIdentity NewSessionIdentity() => CreateSessionIdentity();
 }
 
 /// <summary>
@@ -36,12 +57,30 @@ public sealed class BreadBridge : IBreadBridge
     public BreadBridge(string? clientId = null, string? clientName = null, string? clientVersion = null,
         IReadOnlyList<string>? capabilities = null, bool autoReconnect = true)
     {
-        _clientId = clientId ?? BreadBridgeDefaults.ClientId;
-        _clientName = clientName ?? BreadBridgeDefaults.ClientName;
+        if (clientId is null && clientName is null)
+        {
+            // Default construction always uses a fresh per-session identity so a restart or a
+            // second process never shares another session's approval.
+            var identity = BreadBridgeDefaults.CreateSessionIdentity();
+            _clientId = identity.ClientId;
+            _clientName = identity.ClientName;
+        }
+        else
+        {
+            _clientId = clientId ?? BreadBridgeDefaults.ClientId;
+            _clientName = clientName ?? BreadBridgeDefaults.ClientName;
+        }
+
         _clientVersion = clientVersion;
         _capabilities = capabilities ?? BreadBridgeDefaults.Capabilities;
         _autoReconnect = autoReconnect;
     }
+
+    /// <summary>Client id this bridge presents to Bread.</summary>
+    public string ClientId => _clientId;
+
+    /// <summary>Client display name this bridge presents to Bread.</summary>
+    public string ClientName => _clientName;
 
     public BridgeSnapshot Snapshot => Volatile.Read(ref _snapshot);
 

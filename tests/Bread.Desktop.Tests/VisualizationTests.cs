@@ -440,6 +440,43 @@ public class VisualizationTests
     }
 
     [Fact]
+    public void ControllerModel_SticksTiltWithDirectionAndChildrenFollow()
+    {
+        var model = VisualModel.Load(ModelPaths.GetModelDirectory(ModelPaths.XboxOne));
+        var ring = model.Parts.Single(part => part.Info.FileName == "left_ring.obj");
+        var shaft = model.Parts.Single(part => part.Info.FileName == "left_stick.obj");
+        var cap = model.Parts.Single(part => part.Info.FileName == "left_cap.obj");
+        Assert.Same(ring, shaft.Parent);
+        Assert.Same(ring, cap.Parent);
+
+        var idleRing = ring.Geometry.Transform!.Value;
+        var idleShaft = shaft.Geometry.Transform!.Value;
+        var idleCap = cap.Geometry.Transform!.Value;
+        var probe = new Point3D(0, 1, 0);
+        var idlePoint = idleRing.Value.Transform(probe);
+
+        ring.SetStick(1, 0);
+        var rightTransform = ring.Geometry.Transform!.Value;
+        var rightPoint = rightTransform.Value.Transform(probe);
+        Assert.True(rightPoint.X > idlePoint.X + 0.05, "Positive X should tilt the stick toward +X.");
+        Assert.Equal(idlePoint.Z, rightPoint.Z, 6);
+        Assert.NotEqual(idleShaft, shaft.Geometry.Transform!.Value);
+        Assert.NotEqual(idleCap, cap.Geometry.Transform!.Value);
+
+        ring.SetStick(0, 1);
+        var upPoint = ring.Geometry.Transform!.Value.Value.Transform(probe);
+        Assert.True(upPoint.Z < idlePoint.Z - 0.05, "Positive Y should tilt the stick toward -Z.");
+        Assert.Equal(idlePoint.X, upPoint.X, 6);
+
+        // Out-of-range vectors are clamped and zero restores the idle transform.
+        ring.SetStick(4, -4);
+        ring.SetStick(0, 0);
+        Assert.Equal(idleRing, ring.Geometry.Transform!.Value);
+        Assert.Equal(idleShaft, shaft.Geometry.Transform!.Value);
+        Assert.Equal(idleCap, cap.Geometry.Transform!.Value);
+    }
+
+    [Fact]
     public void ModelPaths_ResolveBundledModelFolders()
     {
         foreach (var name in new[] { ModelPaths.Keyboard, ModelPaths.Mouse, ModelPaths.XboxOne, ModelPaths.DualSense })

@@ -1,5 +1,7 @@
 namespace Bread.Desktop.Visualization;
 
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
@@ -8,6 +10,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
+using Bread.Desktop.Rendering;
 using SkiaSharp;
 
 /// <summary>
@@ -28,6 +31,8 @@ public sealed class ModelViewport : UserControl
     private static readonly Cursor SizeAllCursor = new(StandardCursorType.SizeAll);
 
     private static readonly Vector3D FillLightDirection = Normalize(new Vector3D(-0.4, -0.45, -0.8));
+
+    private static readonly ConcurrentBag<SkiaDrawResources> DrawResourcesPool = new();
 
     private readonly ModelSurface _surface;
     private readonly Border _hoverBadge;
@@ -649,109 +654,128 @@ public sealed class ModelViewport : UserControl
         var focal = (height * 0.5) / Math.Tan(FieldOfViewDegrees * Math.PI / 360.0);
         var centerX = width * 0.5;
         var centerY = height * 0.5;
-        var triangles = new List<SceneTriangle>(4096);
-
-        foreach (var part in _model.Parts)
+        var triangles = ArrayPool<SceneTriangle>.Shared.Rent(4096);
+        var triangleCount = 0;
+        try
         {
-            if (!part.IsVisible)
+            foreach (var part in _model.Parts)
             {
-                continue;
+                if (!part.IsVisible)
+                {
+                    continue;
+                }
+
+                var material = part.Geometry.Material;
+                if (material is null)
+                {
+                    continue;
+                }
+
+                var mesh = part.Mesh;
+                var matrix = part.FullMatrix;
+                var indices = mesh.TriangleIndices;
+                var positions = mesh.Positions;
+                var normals = mesh.Normals;
+                var baseColor = material.Color;
+
+                for (var i = 0; i < indices.Length; i += 3)
+                {
+                    var index0 = indices[i];
+                    var index1 = indices[i + 1];
+                    var index2 = indices[i + 2];
+
+                    var world0 = matrix.Transform(positions[index0]);
+                    var world1 = matrix.Transform(positions[index1]);
+                    var world2 = matrix.Transform(positions[index2]);
+
+                    var rel0 = world0 - _cameraPosition;
+                    var rel1 = world1 - _cameraPosition;
+                    var rel2 = world2 - _cameraPosition;
+                    var depth0 = Vector3D.DotProduct(rel0, _look);
+                    var depth1 = Vector3D.DotProduct(rel1, _look);
+                    var depth2 = Vector3D.DotProduct(rel2, _look);
+                    if (depth0 <= NearPlane || depth1 <= NearPlane || depth2 <= NearPlane)
+                    {
+                        continue;
+                    }
+
+                    var sx0 = centerX + (Vector3D.DotProduct(rel0, _right) * focal / depth0);
+                    var sy0 = centerY - (Vector3D.DotProduct(rel0, _up) * focal / depth0);
+                    var sx1 = centerX + (Vector3D.DotProduct(rel1, _right) * focal / depth1);
+                    var sy1 = centerY - (Vector3D.DotProduct(rel1, _up) * focal / depth1);
+                    var sx2 = centerX + (Vector3D.DotProduct(rel2, _right) * focal / depth2);
+                    var sy2 = centerY - (Vector3D.DotProduct(rel2, _up) * focal / depth2);
+
+                    var minX = Math.Min(sx0, Math.Min(sx1, sx2));
+                    var maxX = Math.Max(sx0, Math.Max(sx1, sx2));
+                    var minY = Math.Min(sy0, Math.Min(sy1, sy2));
+                    var maxY = Math.Max(sy0, Math.Max(sy1, sy2));
+                    if (maxX < 0.0 || minX > width || maxY < 0.0 || minY > height)
+                    {
+                        continue;
+                    }
+
+                    var faceNormal = Vector3D.CrossProduct(world1 - world0, world2 - world0);
+                    var faceLength = faceNormal.Length;
+                    if (faceLength < 1e-12)
+                    {
+                        continue;
+                    }
+
+                    faceNormal = faceNormal / faceLength;
+                    var viewDirection = _cameraPosition - (Vector3D)world0;
+                    viewDirection.Normalize();
+                    if (Vector3D.DotProduct(faceNormal, viewDirection) < 0.0)
+                    {
+                        faceNormal = new Vector3D(-faceNormal.X, -faceNormal.Y, -faceNormal.Z);
+                    }
+
+                    var intensity = 0.0;
+                    intensity += ShadeNormal(matrix.TransformNormal(normals[index0]), viewDirection);
+                    intensity += ShadeNormal(matrix.TransformNormal(normals[index1]), viewDirection);
+                    intensity += ShadeNormal(matrix.TransformNormal(normals[index2]), viewDirection);
+                    intensity /= 3.0;
+
+                    var half = (-_keyLightDirection) + viewDirection;
+                    half.Normalize();
+                    var specular = Math.Pow(Math.Max(0.0, Vector3D.DotProduct(faceNormal, half)), 36.0)
+                        * material.SpecularStrength * 1.6;
+
+                    var red = ClampByte((baseColor.R * intensity) + (255.0 * specular));
+                    var green = ClampByte((baseColor.G * intensity) + (255.0 * specular));
+                    var blue = ClampByte((baseColor.B * intensity) + (255.0 * specular));
+
+                    if (triangleCount == triangles.Length)
+                    {
+                        var grown = ArrayPool<SceneTriangle>.Shared.Rent(triangles.Length * 2);
+                        Array.Copy(triangles, grown, triangleCount);
+                        ArrayPool<SceneTriangle>.Shared.Return(triangles);
+                        triangles = grown;
+                    }
+
+                    triangles[triangleCount++] = new SceneTriangle(
+                        sx0, sy0,
+                        sx1, sy1,
+                        sx2, sy2,
+                        (depth0 + depth1 + depth2) / 3.0,
+                        new SKColor(red, green, blue));
+                }
             }
 
-            var material = part.Geometry.Material;
-            if (material is null)
+            Array.Sort(triangles, 0, triangleCount, SceneTriangleComparer.Instance);
+            context.Custom(new SceneDrawOperation(
+                new Rect(0, 0, width, height),
+                triangles,
+                triangleCount));
+            triangles = null!;
+        }
+        finally
+        {
+            if (triangles is not null)
             {
-                continue;
-            }
-
-            var mesh = part.Mesh;
-            var matrix = part.FullMatrix;
-            var indices = mesh.TriangleIndices;
-            var positions = mesh.Positions;
-            var normals = mesh.Normals;
-            var baseColor = material.Color;
-
-            for (var i = 0; i < indices.Length; i += 3)
-            {
-                var index0 = indices[i];
-                var index1 = indices[i + 1];
-                var index2 = indices[i + 2];
-
-                var world0 = matrix.Transform(positions[index0]);
-                var world1 = matrix.Transform(positions[index1]);
-                var world2 = matrix.Transform(positions[index2]);
-
-                var rel0 = world0 - _cameraPosition;
-                var rel1 = world1 - _cameraPosition;
-                var rel2 = world2 - _cameraPosition;
-                var depth0 = Vector3D.DotProduct(rel0, _look);
-                var depth1 = Vector3D.DotProduct(rel1, _look);
-                var depth2 = Vector3D.DotProduct(rel2, _look);
-                if (depth0 <= NearPlane || depth1 <= NearPlane || depth2 <= NearPlane)
-                {
-                    continue;
-                }
-
-                var sx0 = centerX + (Vector3D.DotProduct(rel0, _right) * focal / depth0);
-                var sy0 = centerY - (Vector3D.DotProduct(rel0, _up) * focal / depth0);
-                var sx1 = centerX + (Vector3D.DotProduct(rel1, _right) * focal / depth1);
-                var sy1 = centerY - (Vector3D.DotProduct(rel1, _up) * focal / depth1);
-                var sx2 = centerX + (Vector3D.DotProduct(rel2, _right) * focal / depth2);
-                var sy2 = centerY - (Vector3D.DotProduct(rel2, _up) * focal / depth2);
-
-                var minX = Math.Min(sx0, Math.Min(sx1, sx2));
-                var maxX = Math.Max(sx0, Math.Max(sx1, sx2));
-                var minY = Math.Min(sy0, Math.Min(sy1, sy2));
-                var maxY = Math.Max(sy0, Math.Max(sy1, sy2));
-                if (maxX < 0.0 || minX > width || maxY < 0.0 || minY > height)
-                {
-                    continue;
-                }
-
-                var faceNormal = Vector3D.CrossProduct(world1 - world0, world2 - world0);
-                var faceLength = faceNormal.Length;
-                if (faceLength < 1e-12)
-                {
-                    continue;
-                }
-
-                faceNormal = faceNormal / faceLength;
-                var viewDirection = _cameraPosition - (Vector3D)world0;
-                viewDirection.Normalize();
-                if (Vector3D.DotProduct(faceNormal, viewDirection) < 0.0)
-                {
-                    faceNormal = new Vector3D(-faceNormal.X, -faceNormal.Y, -faceNormal.Z);
-                }
-
-                var intensity = 0.0;
-                intensity += ShadeNormal(matrix.TransformNormal(normals[index0]), viewDirection);
-                intensity += ShadeNormal(matrix.TransformNormal(normals[index1]), viewDirection);
-                intensity += ShadeNormal(matrix.TransformNormal(normals[index2]), viewDirection);
-                intensity /= 3.0;
-
-                var half = (-_keyLightDirection) + viewDirection;
-                half.Normalize();
-                var specular = Math.Pow(Math.Max(0.0, Vector3D.DotProduct(faceNormal, half)), 36.0)
-                    * material.SpecularStrength * 1.6;
-
-                var red = ClampByte((baseColor.R * intensity) + (255.0 * specular));
-                var green = ClampByte((baseColor.G * intensity) + (255.0 * specular));
-                var blue = ClampByte((baseColor.B * intensity) + (255.0 * specular));
-
-                triangles.Add(new SceneTriangle(
-                    sx0, sy0,
-                    sx1, sy1,
-                    sx2, sy2,
-                    (depth0 + depth1 + depth2) / 3.0,
-                    new SKColor(red, green, blue)));
+                ArrayPool<SceneTriangle>.Shared.Return(triangles);
             }
         }
-
-        triangles.Sort(static (left, right) => right.Depth.CompareTo(left.Depth));
-
-        context.Custom(new SceneDrawOperation(
-            new Rect(0, 0, width, height),
-            triangles.ToArray()));
     }
 
     private double ShadeNormal(Vector3D normal, Vector3D viewDirection)
@@ -804,20 +828,52 @@ public sealed class ModelViewport : UserControl
         double Depth,
         SKColor Color);
 
+    private sealed class SceneTriangleComparer : IComparer<SceneTriangle>
+    {
+        public static readonly SceneTriangleComparer Instance = new();
+
+        public int Compare(SceneTriangle left, SceneTriangle right) =>
+            right.Depth.CompareTo(left.Depth);
+    }
+
+    private sealed class SkiaDrawResources : IDisposable
+    {
+        public SKPaint Paint { get; } = new()
+        {
+            Style = SKPaintStyle.Fill,
+            IsAntialias = true,
+        };
+
+        public SKPath Path { get; } = new();
+
+        public void Dispose()
+        {
+            Paint.Dispose();
+            Path.Dispose();
+        }
+    }
+
     private sealed class SceneDrawOperation : ICustomDrawOperation
     {
-        private readonly SceneTriangle[] _triangles;
+        private SceneTriangle[]? _triangles;
+        private readonly int _count;
 
-        public SceneDrawOperation(Rect bounds, SceneTriangle[] triangles)
+        public SceneDrawOperation(Rect bounds, SceneTriangle[] triangles, int count)
         {
             Bounds = bounds;
             _triangles = triangles;
+            _count = count;
         }
 
         public Rect Bounds { get; }
 
         public void Dispose()
         {
+            var triangles = Interlocked.Exchange(ref _triangles, null);
+            if (triangles is not null)
+            {
+                ArrayPool<SceneTriangle>.Shared.Return(triangles);
+            }
         }
 
         public bool HitTest(Point p) => Bounds.Contains(p);
@@ -826,29 +882,65 @@ public sealed class ModelViewport : UserControl
 
         public void Render(ImmediateDrawingContext context)
         {
+            var triangles = _triangles;
+            if (triangles is null || _count == 0)
+            {
+                return;
+            }
+
             var leaseFeature = context.TryGetFeature<ISkiaSharpApiLeaseFeature>();
             if (leaseFeature is null)
             {
                 return;
             }
 
-            using var lease = leaseFeature.Lease();
-            var canvas = lease.SkCanvas;
-            using var paint = new SKPaint
+            if (!DrawResourcesPool.TryTake(out var resources))
             {
-                Style = SKPaintStyle.Fill,
-                IsAntialias = true,
-            };
-            using var path = new SKPath();
-            foreach (var triangle in _triangles)
+                resources = new SkiaDrawResources();
+            }
+
+            try
             {
+                using var lease = leaseFeature.Lease();
+                RenderDiagnostics.ReportRenderBackend(lease.GrContext is not null);
+                var canvas = lease.SkCanvas;
+                var paint = resources.Paint;
+                var path = resources.Path;
                 path.Reset();
-                path.MoveTo((float)triangle.X0, (float)triangle.Y0);
-                path.LineTo((float)triangle.X1, (float)triangle.Y1);
-                path.LineTo((float)triangle.X2, (float)triangle.Y2);
-                path.Close();
-                paint.Color = triangle.Color;
-                canvas.DrawPath(path, paint);
+
+                // Triangles are depth-sorted back-to-front, so consecutive triangles with the
+                // same shaded colour can share one path without changing the painter order.
+                SKColor runColor = default;
+                var hasRun = false;
+                for (var i = 0; i < _count; i++)
+                {
+                    var triangle = triangles[i];
+                    if (hasRun && triangle.Color != runColor)
+                    {
+                        paint.Color = runColor;
+                        canvas.DrawPath(path, paint);
+                        path.Reset();
+                    }
+
+                    runColor = triangle.Color;
+                    hasRun = true;
+                    path.MoveTo((float)triangle.X0, (float)triangle.Y0);
+                    path.LineTo((float)triangle.X1, (float)triangle.Y1);
+                    path.LineTo((float)triangle.X2, (float)triangle.Y2);
+                    path.Close();
+                }
+
+                if (hasRun)
+                {
+                    paint.Color = runColor;
+                    canvas.DrawPath(path, paint);
+                }
+
+                path.Reset();
+            }
+            finally
+            {
+                DrawResourcesPool.Add(resources);
             }
         }
     }

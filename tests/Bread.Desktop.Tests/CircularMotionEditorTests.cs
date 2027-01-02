@@ -104,7 +104,7 @@ public class CircularMotionEditorTests
     }
 
     [Fact]
-    public void CircularEditor_ProtectedPresetIsReadOnly()
+    public void CircularEditor_DefaultPresetIsEditable()
     {
         using var fixture = new HostFixture();
         using var host = fixture.CreateHost();
@@ -112,25 +112,26 @@ public class CircularMotionEditorTests
         var vm = new PresetsViewModel(host, status.Report);
         var preset = Assert.IsType<Preset>(vm.SelectedPreset);
 
-        Assert.True(vm.SelectedPresetItem?.IsProtected ?? false);
-        Assert.False(vm.Circular.IsEditable);
-        Assert.False(vm.Circular.LeftStick.IsEditable);
-        Assert.False(vm.Circular.RightStick.IsEditable);
-        Assert.Contains("built-in", vm.Circular.EditNote, StringComparison.OrdinalIgnoreCase);
+        Assert.False(vm.SelectedPresetItem?.IsProtected ?? true);
+        Assert.True(vm.Circular.IsEditable);
+        Assert.True(vm.Circular.LeftStick.IsEditable);
+        Assert.True(vm.Circular.RightStick.IsEditable);
+        Assert.Contains("Editing preset 'default'", vm.Circular.EditNote);
 
         vm.Circular.LeftStick.Enabled = true;
         vm.Circular.LeftStick.Direction = CircularDirection.Clockwise;
         vm.Circular.RightStick.Easing = CircularEasingKind.EaseInOut;
 
-        Assert.False(preset.CircularMotion.LeftStick.Enabled);
-        Assert.Equal(CircularDirection.ShortestPath, preset.CircularMotion.LeftStick.Direction);
-        Assert.Equal(CircularEasingKind.Linear, preset.CircularMotion.RightStick.Easing);
+        Assert.True(preset.CircularMotion.LeftStick.Enabled);
+        Assert.Equal(CircularDirection.Clockwise, preset.CircularMotion.LeftStick.Direction);
+        Assert.Equal(CircularEasingKind.EaseInOut, preset.CircularMotion.RightStick.Easing);
 
         vm.Circular.NewRotationKey = InputKey.Q;
-        Assert.False(vm.Circular.AddFullRotationCommand.CanExecute(null));
+        Assert.True(vm.Circular.AddFullRotationCommand.CanExecute(null));
         vm.Circular.AddFullRotationCommand.Execute(null);
-        Assert.Empty(preset.FullRotations);
-        Assert.Empty(vm.Circular.FullRotations);
+        var rotation = Assert.Single(preset.FullRotations);
+        Assert.Equal(InputKey.Q, rotation.Key);
+        Assert.Single(vm.Circular.FullRotations);
         Assert.Equal(InputKey.Q, vm.Circular.NewRotationKey);
     }
 
@@ -301,10 +302,15 @@ public class CircularMotionEditorTests
         Assert.Single(circular.FullRotations);
         Assert.Equal(FullRotationDirection.CounterClockwise, preset.FullRotations[0].Direction);
 
-        // Switching to the built-in preset clears the editor list and disables editing.
-        vm.SelectedPresetItem = vm.PresetItems.Single(item => item.IsProtected);
-        Assert.False(circular.IsEditable);
+        // Switching to the editable default preset loads its own (empty) rotation list.
+        vm.SelectedPresetItem = vm.PresetItems.Single(item => item.Model.Name == "default");
+        Assert.True(circular.IsEditable);
         Assert.Empty(circular.FullRotations);
+        Assert.True(circular.AddFullRotationCommand.CanExecute(null));
+
+        // Clearing the selection disables editing.
+        vm.SelectedPresetItem = null;
+        Assert.False(circular.IsEditable);
         Assert.False(circular.AddFullRotationCommand.CanExecute(null));
 
         // Returning to the custom preset restores its bindings.

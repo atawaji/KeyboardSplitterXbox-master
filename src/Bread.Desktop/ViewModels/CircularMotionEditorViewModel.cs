@@ -498,7 +498,6 @@ public sealed class PresetFullRotationBindingViewModel
 /// </summary>
 public sealed class PresetCircularMotionViewModel : ObservableObject
 {
-    private readonly BreadHost? _host;
     private readonly Action? _onEdited;
     private Preset? _preset;
     private bool _isEditable;
@@ -508,7 +507,7 @@ public sealed class PresetCircularMotionViewModel : ObservableObject
 
     public PresetCircularMotionViewModel(BreadHost host, Action? onEdited = null)
     {
-        _host = host ?? throw new ArgumentNullException(nameof(host));
+        ArgumentNullException.ThrowIfNull(host);
         _onEdited = onEdited;
         LeftStick = new CircularMotionStickViewModel(AnalogStickId.Left, OnStickEdited);
         RightStick = new CircularMotionStickViewModel(AnalogStickId.Right, OnStickEdited);
@@ -552,9 +551,7 @@ public sealed class PresetCircularMotionViewModel : ObservableObject
 
     public string EditNote => !HasPreset
         ? "Select a preset to configure circular motion."
-        : IsEditable
-            ? $"Editing preset '{PresetName}'. Changes apply live and are written when presets are saved."
-            : $"'{PresetName}' is a built-in preset and is read-only. Duplicate it as a custom preset to edit circular motion.";
+        : $"Editing preset '{PresetName}'. Changes apply live and are written when presets are saved.";
 
     public AnalogStickId NewRotationStick
     {
@@ -596,13 +593,11 @@ public sealed class PresetCircularMotionViewModel : ObservableObject
     public bool CanAddFullRotation => IsEditable && NewRotationKey != InputKey.None;
 
     /// <summary>
-    /// Attaches a preset (or clears the editor when null). Built-in presets are read-only.
+    /// Attaches a preset (or clears the editor when null). Every loaded preset is editable.
     /// </summary>
     public void Attach(Preset? preset)
     {
-        var editable = preset is not null
-            && _host is not null
-            && !_host.PresetManager.IsProtectedPreset(preset.Name);
+        var editable = preset is not null;
         var changed = !ReferenceEquals(_preset, preset);
         _preset = preset;
         _isEditable = editable;

@@ -569,6 +569,39 @@ public class ControllerTestingViewModelTests
     }
 
     [Fact]
+    public void RefreshNow_VirtualSticksExposeSignedVectorAndMagnitude()
+    {
+        using var fixture = new HostFixture();
+        using var host = fixture.CreateHost();
+        var status = new StatusRecorder();
+        using var vm = new ControllerTestingViewModel(host, status.Report, nowTicks: () => fixture.Time.Timestamp);
+        fixture.Time.Advance(TimeSpan.FromSeconds(1));
+        host.ControllerTesting.Publish(Frame(
+            1,
+            1,
+            fixture.Time.Timestamp,
+            virtualState: SchemaState()));
+
+        vm.RefreshNow();
+
+        var leftStick = Control(vm, "left_stick");
+        Assert.Equal(0.5, leftStick.AnalogX, 3);
+        Assert.Equal(-0.25, leftStick.AnalogY, 3);
+        Assert.Equal(Math.Sqrt((0.5 * 0.5) + (0.25 * 0.25)), leftStick.AnalogValue, 3);
+        Assert.True(leftStick.IsPressed);
+
+        var rightStick = Control(vm, "right_stick");
+        Assert.Equal(0.0, rightStick.AnalogX, 3);
+        Assert.Equal(0.0, rightStick.AnalogY, 3);
+        Assert.False(rightStick.IsPressed);
+
+        // A button press clears stale stick vectors on non-stick controls.
+        var faceA = Control(vm, "face_a");
+        Assert.Equal(0.0, faceA.AnalogX, 3);
+        Assert.Equal(0.0, faceA.AnalogY, 3);
+    }
+
+    [Fact]
     public void Dispose_StopsRefreshAndDisablesCommands_AndMainViewModelOwnsIt()
     {
         using var fixture = new HostFixture();

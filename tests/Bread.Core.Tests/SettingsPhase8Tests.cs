@@ -143,39 +143,34 @@ public sealed class SettingsPhase8Tests
     }
 
     [Fact]
-    public void UiModeDefaultsToSimpleForFreshProfilesAndClones()
+    public void FreshSettingsHaveNoRetiredUiModeProperty()
     {
         var settings = new AppSettings();
 
-        Assert.Equal(AppSettings.UiModeSimple, settings.General.UiMode);
+        Assert.Null(typeof(GeneralSettings).GetProperty("UiMode"));
         Assert.Empty(settings.Validate());
-
-        settings.General.UiMode = AppSettings.UiModeExpert;
-        var clone = settings.Clone();
-        clone.General.UiMode = AppSettings.UiModeSimple;
-        Assert.Equal(AppSettings.UiModeExpert, settings.General.UiMode);
     }
 
     [Fact]
-    public void StoreUpgradesLegacyProfileWithoutUiModeToExpert()
+    public void StoreIgnoresAndDropsRetiredUiModeOnSave()
     {
         var dir = Path.Combine(Path.GetTempPath(), "bread-uimode-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try
         {
             var path = Path.Combine(dir, SettingsStore.FileName);
-            File.WriteAllText(path, "{ \"schemaVersion\": 1, \"general\": { \"theme\": \"Dark\" } }");
+            File.WriteAllText(
+                path,
+                "{ \"schemaVersion\": 1, \"general\": { \"theme\": \"Dark\", \"uiMode\": \"Compact\" } }");
             var store = new SettingsStore(path);
 
             var loaded = store.Load();
 
-            Assert.Equal(AppSettings.UiModeExpert, loaded.General.UiMode);
             Assert.Equal("Dark", loaded.General.Theme);
             Assert.Null(store.LastLoadError);
 
-            // Also applies when an old document has no general object at all.
-            File.WriteAllText(path, "{ \"schemaVersion\": 1 }");
-            Assert.Equal(AppSettings.UiModeExpert, store.Load().General.UiMode);
+            store.Save(loaded);
+            Assert.False(File.ReadAllText(path).Contains("uiMode", StringComparison.OrdinalIgnoreCase));
         }
         finally
         {
@@ -184,36 +179,26 @@ public sealed class SettingsPhase8Tests
     }
 
     [Fact]
-    public void StoreRoundTripsExplicitUiModeAndValidatesUnknownValues()
+    public void OnboardingDismissalsCloneNormalizeAndValidate()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "bread-uimode-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        try
-        {
-            var path = Path.Combine(dir, SettingsStore.FileName);
-            var store = new SettingsStore(path);
+        var settings = new AppSettings();
+        Assert.Empty(settings.Onboarding.DismissedPages);
+        Assert.Empty(settings.Validate());
 
-            // Saving a brand-new Simple profile writes the field, so reload keeps Simple.
-            store.Save(new AppSettings());
-            Assert.Contains("\"uiMode\": \"Simple\"", File.ReadAllText(path));
-            Assert.Equal(AppSettings.UiModeSimple, store.Load().General.UiMode);
+        settings.Onboarding.DismissedPages.AddRange(new[] { " Presets ", "presets", "", "Macros" });
+        Assert.Empty(settings.Validate());
+        settings.Normalize();
+        Assert.Equal(new[] { "Presets", "Macros" }, settings.Onboarding.DismissedPages);
 
-            var expert = new AppSettings();
-            expert.General.UiMode = "expert";
-            Assert.Empty(expert.Validate());
-            expert.Normalize();
-            Assert.Equal(AppSettings.UiModeExpert, expert.General.UiMode);
-            store.Save(expert);
-            Assert.Equal(AppSettings.UiModeExpert, store.Load().General.UiMode);
+        var clone = settings.Clone();
+        clone.Onboarding.DismissedPages.Clear();
+        Assert.Equal(new[] { "Presets", "Macros" }, settings.Onboarding.DismissedPages);
 
-            var invalid = new AppSettings();
-            invalid.General.UiMode = "Compact";
-            Assert.Contains(invalid.Validate(), error => error.Contains("UI mode"));
-        }
-        finally
-        {
-            Directory.Delete(dir, recursive: true);
-        }
+        var invalid = new AppSettings();
+        invalid.Onboarding.DismissedPages.Add(new string('x', OnboardingPreferences.MaxPageKeyLength + 1));
+        Assert.Contains(invalid.Validate(), error => error.Contains("Onboarding page keys"));
+        invalid.Onboarding.DismissedPages.AddRange(Enumerable.Repeat("Page", OnboardingPreferences.MaxDismissedPages));
+        Assert.Contains(invalid.Validate(), error => error.Contains("onboarding pages can be dismissed"));
     }
 
     [Fact]

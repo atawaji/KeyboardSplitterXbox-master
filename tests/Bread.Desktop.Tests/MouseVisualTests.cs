@@ -36,6 +36,37 @@ public class MouseVisualTests
     }
 
     [Fact]
+    public void MouseModel_HierarchyKeepsPartsVisibleAndOnlyWheelOuterNested()
+    {
+        var info = ModelInfo.Load(Path.Combine(MouseDirectory, "info.json"));
+        var wheelInner = info.Parts.Single(part => part.FileName == "wheel_inner.obj");
+        var wheelOuter = info.Parts.Single(part => part.FileName == "wheel_outer.obj");
+
+        Assert.Equal(-1, wheelInner.ParentIndex);
+        Assert.Equal(wheelInner.Index, wheelOuter.ParentIndex);
+        foreach (var part in info.Parts.Where(part => part.FileName != "wheel_outer.obj"))
+        {
+            Assert.Equal(-1, part.ParentIndex);
+        }
+
+        var model = VisualModel.Load(MouseDirectory);
+        var innerPart = model.Parts.Single(part => part.Info.FileName == "wheel_inner.obj");
+        var outerPart = model.Parts.Single(part => part.Info.FileName == "wheel_outer.obj");
+        Assert.Same(innerPart, outerPart.Parent);
+        Assert.Null(innerPart.Parent);
+        Assert.Null(model.Parts.Single(part => part.Info.FileName == "shell.obj").Parent);
+        Assert.Null(model.Parts.Single(part => part.Info.FileName == "Touch_Point.obj").Parent);
+        Assert.Null(model.Parts.Single(part => part.Info.FileName == "left_click.obj").Parent);
+
+        // Scaling/translating an outer wheel part must not displace the shell or touch point.
+        var shell = model.Parts.Single(part => part.Info.FileName == "shell.obj");
+        var shellIdle = shell.Geometry.Transform!.Value;
+        innerPart.SetPress(1.0);
+        outerPart.SetPress(1.0);
+        Assert.Equal(shellIdle, shell.Geometry.Transform!.Value);
+    }
+
+    [Fact]
     public void MouseModelMetadata_MatchesAboutCreditAndRecordsSource()
     {
         var info = ModelInfo.Load(Path.Combine(MouseDirectory, "info.json"));

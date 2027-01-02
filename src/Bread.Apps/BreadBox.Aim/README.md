@@ -28,14 +28,18 @@ P -->|named pipe: pad.full + state.read| H[Bread host]
 H --> G[Games]
 ```
 
-- **Output only through Bread.** BreadBox Aim connects to the running Bread host as the integration client
-  `breadbox.aim` ("BreadBox Aim"), declaring the `pad.full` and `state.read` capabilities. Each approved
-  tick sends a complete pad frame (`Pad.*` controls, neutral = 0) — at most 24 controls per frame, lines up
-  to 8192 bytes, default 120 Hz (clamped 10–240, subject to Bread's 250 msg/s host rate cap).
-- Approvals, grants and the 1000 ms lease live in Bread (Integrations). A grant is bound to the client
-  executable path and its SHA-256, and BreadBox Aim must run at the **same integrity level** as Bread
-  (restart as administrator from the top bar if Bread is elevated). Frames are only sent while the
-  integration is approved; the bridge reconnects automatically.
+- **Output only through Bread.** BreadBox Aim connects to the running Bread host with a fresh per-session
+  client id (`breadbox.aim.<random>`) and matching display name, declaring the `pad.full` and `state.read`
+  capabilities. Each approved tick sends a complete pad frame (`Pad.*` controls, neutral = 0) - at most 24
+  controls per frame, lines up to 8192 bytes, default 120 Hz (clamped 10-240, subject to Bread's 250 msg/s
+  host rate cap).
+- **Session-scoped approval.** Approvals live in Bread (Integrations), and Bread treats `breadbox.aim` and
+  `breadbox.aim.*` clients as session-scoped: persisted grants never auto-approve them, approvals are not written to the
+  grant store, and any stale stored grant for that client id is removed on approval. Disconnecting,
+  reconnecting, or restarting BreadBox Aim requires a fresh approval in Bread; the 1000 ms lease still
+  applies while approved. BreadBox Aim must run at the **same integrity level** as Bread (restart as
+  administrator from the top bar if Bread is elevated). Frames are only sent while the integration is
+  approved; the bridge reconnects automatically.
 - **Aiming** drives the right stick (or the left stick when *Aim stick left* is enabled); physical pad input
   is passed through by Bread's lowest-priority merge. **Triggers** map gamepad buttons, sliders and axes
   1:1 to `Pad.*`; mouse LMB maps to `Pad.RightTrigger` and RMB to `Pad.LeftTrigger`. Keyboard-only trigger
@@ -91,7 +95,7 @@ The app icon is generated from `_ASSETS\icon.jpg` with `tools\generate_icon.ps1`
 | --- | --- |
 | `src/Bread.Aim.App` | WPF app (`BreadAim.exe`, root namespace `Bread.Aim`) |
 | `src/Bread.Aim.Core` | Bridge state, output pump loop, single-instance guard, constants |
-| `src/Bread.Integrations.Protocol`, `src/Bread.Integrations.Client` | Vendored Bread integration client source (do not edit; see `src/Bread.Integrations.VENDORED.md`) |
+| `src/Bread.Integrations.Protocol`, `src/Bread.Integrations.Client` | Vendored Bread integration client source (do not edit; see `src/Bread.Integrations.VENDORED.md` for the vendoring/sync note) |
 | `tests/Bread.Aim.App.Tests`, `tests/Bread.Aim.Core.Tests` | xUnit test suites |
 | `tools/` | Build, icon and CUDA helper scripts |
 

@@ -1019,13 +1019,15 @@ public sealed class ControllerTestingViewModel : ObservableObject, IControllerVi
                 ApplyAnalog(control, state.RightTrigger / 255.0);
                 break;
             case "Pad.LeftStick":
-                ApplyAnalog(control, StickMagnitude(state.NormalizedLeftStickX, state.NormalizedLeftStickY));
+                ApplyStick(control, state.NormalizedLeftStickX, state.NormalizedLeftStickY);
                 break;
             case "Pad.RightStick":
-                ApplyAnalog(control, StickMagnitude(state.NormalizedRightStickX, state.NormalizedRightStickY));
+                ApplyStick(control, state.NormalizedRightStickX, state.NormalizedRightStickY);
                 break;
             default:
                 control.AnalogValue = 0;
+                control.AnalogX = 0;
+                control.AnalogY = 0;
                 control.IsPressed = false;
                 break;
         }
@@ -1034,14 +1036,29 @@ public sealed class ControllerTestingViewModel : ObservableObject, IControllerVi
     private static void ApplyButton(VisualControlState control, bool pressed)
     {
         control.AnalogValue = 0;
+        control.AnalogX = 0;
+        control.AnalogY = 0;
         control.IsPressed = pressed;
     }
 
     private static void ApplyAnalog(VisualControlState control, double value)
     {
         value = Math.Clamp(value, 0.0, 1.0);
+        control.AnalogX = 0;
+        control.AnalogY = 0;
         control.AnalogValue = value;
         control.IsPressed = value > 0.0;
+    }
+
+    private static void ApplyStick(VisualControlState control, double normalizedX, double normalizedY)
+    {
+        var x = Math.Clamp(normalizedX, -1.0, 1.0);
+        var y = Math.Clamp(normalizedY, -1.0, 1.0);
+        var magnitude = Math.Clamp(StickMagnitude(x, y), 0.0, 1.0);
+        control.AnalogX = x;
+        control.AnalogY = y;
+        control.AnalogValue = magnitude;
+        control.IsPressed = magnitude > 0.0;
     }
 
     private static double StickMagnitude(double x, double y) =>

@@ -33,7 +33,9 @@ public sealed class IntegrationBridgeServiceTests
             int pollMs = 500,
             int helloTimeoutMs = 5000,
             int denyCooldownMs = 30000,
-            int lastSeenPersistIntervalMs = 30000)
+            int lastSeenPersistIntervalMs = 30000,
+            IReadOnlyList<string>? sessionScopedClientIdPrefixes = null,
+            Func<string, bool>? sessionScopedClientPredicate = null)
         {
             Temp = new TempDirectory();
             Options = new IntegrationBridgeOptions
@@ -52,6 +54,8 @@ public sealed class IntegrationBridgeServiceTests
                 HelloTimeout = TimeSpan.FromMilliseconds(helloTimeoutMs),
                 DenyCooldown = TimeSpan.FromMilliseconds(denyCooldownMs),
                 LastSeenPersistInterval = TimeSpan.FromMilliseconds(lastSeenPersistIntervalMs),
+                SessionScopedClientIdPrefixes = sessionScopedClientIdPrefixes ?? new[] { "breadbox.aim" },
+                SessionScopedClientPredicate = sessionScopedClientPredicate,
             };
             Service = new IntegrationBridgeService(Options, Host, Transport, Processes, Time);
             Service.Changed += (_, _) =>
@@ -3317,5 +3321,189 @@ public sealed class IntegrationBridgeServiceTests
         var store = new IntegrationGrantStore(harness.Options.GrantsFilePath);
         var entry = Assert.Single(store.Load());
         Assert.Equal(t0 + TimeSpan.FromSeconds(60), entry.LastSeenUtc);
+    }
+
+    // ---- session-scoped approvals (BreadBox Aim) -------------------------------------------
+
+    [Fact]
+    public void SessionScopedOptions_DefaultPrefixMatchesOnlyAimIds()
+    {
+        var options = new IntegrationBridgeOptions();
+
+        Assert.True(options.IsSessionScopedClientId("breadbox.aim"));
+        Assert.True(options.IsSessionScopedClientId("breadbox.aim.0123456789ab"));
+        Assert.True(options.IsSessionScopedClientId("BREADBOX.AIM.0123456789AB"));
+        Assert.False(options.IsSessionScopedClientId("breadbox.aimless"));
+        Assert.False(options.IsSessionScopedClientId("breadbox.aim-assist"));
+        Assert.False(options.IsSessionScopedClientId("aim-assist"));
+        Assert.False(options.IsSessionScopedClientId(" "));
+        Assert.False(options.IsSessionScopedClientId(null));
+    }
+
+    [Fact]
+    public async Task SessionScopedClient_SeededGrant_DoesNotAutoApprove_AndStaleGrantIsRemovedOnApproval()
+    {
+        const string clientId = "breadbox.aim.0123456789ab";
+        await using var harness = new Harness();
+        harness.SeedGrant(clientId, Capabilities.PadFull);
+        await EnableAsync(harness);
+        var connection = harness.Transport.Connect();
+        connection.Enqueue(IntegrationWireMessage.Hello(
+            clientId,
+            "BreadBox Aim (0123456789ab)",
+            "1.0",
+            new[] { Capabilities.PadFull }));
+
+        var pending = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalPending);
+        Assert.Equal(new[] { Capabilities.PadFull }, pending.RequestedCapabilities);
+        Assert.Empty(pending.AlreadyGranted!);
+        Assert.DoesNotContain(connection.DecodedOutbound(), message => message.Type == MessageTypes.HelloOk);
+        Assert.Single(harness.Service.GetGrants());
+        Assert.Equal(1, harness.Service.GetStatus().GrantCount);
+
+        Assert.True(await harness.Service.ApproveAsync(pending.RequestId!));
+        var approved = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalResult);
+        Assert.True(approved.Approved);
+        Assert.Equal(new[] { Capabilities.PadFull }, approved.GrantedCapabilities);
+        var helloOk = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.HelloOk);
+        Assert.Equal(new[] { Capabilities.PadFull }, helloOk.Capabilities);
+
+        Assert.Empty(harness.Service.GetGrants());
+        var status = harness.Service.GetStatus();
+        Assert.Equal(0, status.GrantCount);
+        Assert.Equal(1, status.ApprovalsGranted);
+        var store = new IntegrationGrantStore(harness.Options.GrantsFilePath);
+        Assert.Empty(store.Load());
+        Assert.DoesNotContain(clientId, harness.ReadGrantsFile(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SessionScopedClient_ApprovalIsNotPersisted_AndReconnectRequiresFreshApproval()
+    {
+        const string clientId = "breadbox.aim.abcdef012345";
+        await using var harness = new Harness();
+        await EnableAsync(harness);
+        var first = harness.Transport.Connect();
+        await ApproveClientAsync(
+            harness,
+            first,
+            clientId,
+            "BreadBox Aim (abcdef012345)",
+            new[] { Capabilities.PadAnalogRight });
+
+        Assert.Empty(harness.Service.GetGrants());
+        Assert.False(File.Exists(harness.Options.GrantsFilePath));
+        Assert.Equal(0, harness.Service.GetStatus().GrantCount);
+
+        await first.DisposeAsync();
+        await first.WaitForHandlerAsync();
+
+        var second = harness.Transport.Connect();
+        second.Enqueue(IntegrationWireMessage.Hello(
+            clientId,
+            "BreadBox Aim (abcdef012345)",
+            "1.0",
+            new[] { Capabilities.PadAnalogRight }));
+        var pending = await second.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalPending);
+        Assert.Equal(new[] { Capabilities.PadAnalogRight }, pending.RequestedCapabilities);
+        Assert.Empty(pending.AlreadyGranted!);
+        Assert.DoesNotContain(second.DecodedOutbound(), message => message.Type == MessageTypes.HelloOk);
+        Assert.Equal(1, harness.Service.GetStatus().PendingCount);
+    }
+
+    [Fact]
+    public async Task SessionScopedClient_StaleGrantRemovalFailure_StillApprovesLiveSessionAndRecordsTransientError()
+    {
+        const string clientId = "breadbox.aim.feedfacecafe";
+        await using var harness = new Harness();
+        harness.SeedGrant(clientId, Capabilities.PadFull);
+        await EnableAsync(harness);
+        var connection = harness.Transport.Connect();
+        connection.Enqueue(IntegrationWireMessage.Hello(
+            clientId,
+            "BreadBox Aim (feedfacecafe)",
+            "1.0",
+            new[] { Capabilities.PadFull }));
+        var pending = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalPending);
+
+        // A reader that denies write/delete access to the grants file lets the stale grant load
+        // but makes the revocation save fail.
+        using (new FileStream(
+                   harness.Options.GrantsFilePath,
+                   FileMode.Open,
+                   FileAccess.Read,
+                   FileShare.Read))
+        {
+            Assert.True(await harness.Service.ApproveAsync(pending.RequestId!));
+            var approved = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.ApprovalResult);
+            Assert.True(approved.Approved);
+            var helloOk = await connection.WaitForOutboundAsync(message => message.Type == MessageTypes.HelloOk);
+            Assert.Equal(new[] { Capabilities.PadFull }, helloOk.Capabilities);
+            Assert.False(connection.Disposed);
+            await PingAsync(connection, 1);
+
+            var status = harness.Service.GetStatus();
+            Assert.Equal(1, status.ApprovalsGranted);
+            Assert.Contains("grant save failed", status.LastError, StringComparison.Ordinal);
+            Assert.Equal(0, status.GrantCount);
+            Assert.Empty(harness.Service.GetGrants());
+        }
+
+        // The stale grant remains on disk only because the write failed; it is still never
+        // auto-approved for a session-scoped client.
+        Assert.Contains(clientId, harness.ReadGrantsFile(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SessionScopedClient_CustomPrefixAndPredicate_AreHonoredAndNotPersisted()
+    {
+        await using var harness = new Harness(
+            sessionScopedClientIdPrefixes: new[] { "Custom.Session." },
+            sessionScopedClientPredicate: id => id.StartsWith("special-", StringComparison.Ordinal));
+        Assert.True(harness.Options.IsSessionScopedClientId("custom.session"));
+        Assert.True(harness.Options.IsSessionScopedClientId("custom.session.abc"));
+        Assert.True(harness.Options.IsSessionScopedClientId("special-1"));
+        Assert.False(harness.Options.IsSessionScopedClientId("breadbox.aim.0123456789ab"));
+
+        await EnableAsync(harness);
+        var custom = harness.Transport.Connect();
+        await ApproveClientAsync(harness, custom, "custom.session.one", "Custom", new[] { Capabilities.PadFull });
+        var special = harness.Transport.Connect();
+        await ApproveClientAsync(harness, special, "special-1", "Special", new[] { Capabilities.StateRead });
+        Assert.Empty(harness.Service.GetGrants());
+        Assert.False(File.Exists(harness.Options.GrantsFilePath));
+
+        // Replacing the prefix list means the default Aim prefix is no longer session-scoped.
+        var aim = harness.Transport.Connect();
+        await ApproveClientAsync(harness, aim, "breadbox.aim.0123456789ab", "Aim", new[] { Capabilities.StateRead });
+        Assert.Single(harness.Service.GetGrants());
+        Assert.Equal(1, harness.Service.GetStatus().GrantCount);
+    }
+
+    [Fact]
+    public async Task Revoke_SessionScopedLiveClientWithoutStoredGrant_ClosesConnectionAndReleasesState()
+    {
+        const string clientId = "breadbox.aim.revoke000001";
+        await using var harness = new Harness();
+        await EnableAsync(harness);
+        var connection = harness.Transport.Connect();
+        await ApproveClientAsync(harness, connection, clientId, "BreadBox Aim", new[] { Capabilities.PadFull });
+        connection.Enqueue(IntegrationWireMessage.StateSet(1, new Dictionary<string, double> { [Pad.FaceSouth] = 1 }));
+        await PingAsync(connection, 1);
+        Assert.Single(harness.Host.ApplyCalls);
+        Assert.Empty(harness.Service.GetGrants());
+
+        Assert.True(await harness.Service.RevokeAsync(clientId));
+
+        var revoked = await connection.WaitForOutboundAsync(
+            message => message.Type == MessageTypes.ApprovalResult && message.Approved == false);
+        Assert.Equal(ApprovalReasons.Revoked, revoked.Reason);
+        await connection.WaitForDisposedAsync();
+        await connection.WaitForHandlerAsync();
+        Assert.Contains(clientId, harness.Host.ReleaseCalls);
+        Assert.Equal(0, harness.Service.GetStatus().ConnectedClients);
+        Assert.Equal(0, harness.Service.GetStatus().AppliedClients);
+        Assert.False(await harness.Service.RevokeAsync(clientId));
+        Assert.False(await harness.Service.RevokeAsync("never-seen"));
     }
 }

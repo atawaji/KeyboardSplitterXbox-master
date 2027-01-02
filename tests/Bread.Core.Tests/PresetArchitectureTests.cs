@@ -41,8 +41,13 @@ public class PresetArchitectureTests
         Assert.False(Preset.Default.CircularMotion.LeftStick.Enabled);
 
         var data = new PresetData();
-        Assert.Same(Preset.Default, data.Presets[0]);
-        Assert.Throws<InvalidOperationException>(() => data.Presets[0].Buttons.Clear());
+        Assert.Single(data.Presets);
+        Assert.NotSame(Preset.Default, data.Presets[0]);
+        Assert.False(data.Presets[0].IsImmutable);
+        data.Presets[0].Buttons.Clear();
+        data.Presets[0].Name = "edited default";
+        Assert.Equal(11, Preset.Default.Buttons.Count);
+        Assert.Equal("default", Preset.Default.Name);
     }
 
     [Fact]
@@ -256,7 +261,13 @@ public class PresetArchitectureTests
         Assert.Null(error);
         Assert.Equal(InputKey.S, preset.Buttons[0].Key);
         Assert.False(manager.IsPresetChanged(preset));
-        Assert.False(manager.ResetPreset(Preset.Default, out _));
+
+        // The seeded default is an ordinary editable preset and can be reset like any other.
+        var defaultPreset = manager.Presets.Single(p => p.Name == "default");
+        defaultPreset.Buttons[0].Key = InputKey.F12;
+        Assert.True(manager.ResetPreset(defaultPreset, out error));
+        Assert.Null(error);
+        Assert.Equal(InputKey.G, defaultPreset.Buttons[0].Key);
     }
 
     [Fact]
@@ -298,8 +309,8 @@ public class PresetArchitectureTests
         var imported = PresetExchange.ImportFile(legacyPath);
 
         Assert.Equal("xml", imported.Format);
-        var preset = Assert.Single(imported.Presets);
-        Assert.Equal("MyGame", preset.Name);
+        Assert.Equal(new[] { "default", "DEFAULT", "MyGame" }, imported.Presets.Select(p => p.Name).ToArray());
+        var preset = Assert.Single(imported.Presets, p => p.Name == "MyGame");
         Assert.Contains(preset.Buttons, b => b.Button == (uint)XboxButton.A && b.Key == InputKey.S);
         Assert.Contains(preset.Axes, a => a.Axis == (uint)XboxAxis.X && a.Value == (short)XboxAxisPosition.Min && a.Key == InputKey.Left);
 

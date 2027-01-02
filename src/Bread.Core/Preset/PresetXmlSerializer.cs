@@ -54,17 +54,24 @@ public static class PresetXmlSerializer
                 $"Presets schema version {version} is newer than the supported version {PresetData.CurrentSchemaVersion}.");
         }
 
-        var serializer = new XmlSerializer(typeof(PresetData));
+        var serializer = new XmlSerializer(typeof(PresetDataDocument));
         serializer.UnknownNode += (_, _) =>
             throw new InvalidOperationException("Deserialize found unknown node.");
 
         using var dataReader = document.CreateReader();
-        if (serializer.Deserialize(dataReader) is not PresetData data)
+        if (serializer.Deserialize(dataReader) is not PresetDataDocument parsed)
         {
             throw new InvalidOperationException("Presets file is empty or invalid.");
         }
 
-        data.SchemaVersion = version;
+        // Constructing PresetData seeds an editable default; replace the collection with
+        // exactly what the file contained so a saved default can be preserved verbatim.
+        var data = new PresetData
+        {
+            SchemaVersion = version,
+            Presets = new System.Collections.ObjectModel.ObservableCollection<Preset>(
+                parsed.Presets ?? new System.Collections.Generic.List<Preset>()),
+        };
         PresetDataMigrator.Migrate(data, version);
         return data;
     }
@@ -149,6 +156,17 @@ public static class PresetXmlSerializer
         IgnoreComments = true,
         IgnoreWhitespace = true,
     };
+}
+
+/// <summary>XML document shape for a preset library without constructor seeding.</summary>
+[XmlType("preset_data")]
+public sealed class PresetDataDocument
+{
+    [XmlAttribute("schemaVersion")]
+    public int SchemaVersion { get; set; } = 1;
+
+    [XmlElement("preset")]
+    public System.Collections.Generic.List<Preset>? Presets { get; set; }
 }
 
 /// <summary>

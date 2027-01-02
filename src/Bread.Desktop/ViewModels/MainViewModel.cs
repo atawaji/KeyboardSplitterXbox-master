@@ -27,6 +27,80 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 {
     private const int MaxLogEntries = 400;
 
+    private sealed record OnboardingContent(string Title, string Guide, string ActionLabel);
+
+    private static readonly IReadOnlyDictionary<string, OnboardingContent> OnboardingPages =
+        new Dictionary<string, OnboardingContent>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Controllers"] = new(
+                "Controllers",
+                "Start capture, assign a keyboard and mouse to a slot, then start emulation. Header controls stay available on every page.",
+                "Start capture"),
+            ["Devices"] = new(
+                "Devices",
+                "Add connected keyboards and mice, group them into slot assignments, or save a device configuration to reapply later.",
+                "Auto-assign devices"),
+            ["ControllerTesting"] = new(
+                "Controller Testing",
+                "Record a short session while you press inputs, then replay it or export a report to verify each virtual controller slot.",
+                "Start recording"),
+            ["Presets"] = new(
+                "Presets",
+                "Create a preset, bind buttons and directional keys for the D-pad and both sticks, then assign it to a controller slot.",
+                "Add preset"),
+            ["GameProfiles"] = new(
+                "Game Profiles",
+                "Add a profile for a game executable so slot presets switch automatically while that game is running.",
+                "Add profile"),
+            ["Apps"] = new(
+                "Apps",
+                "Launch first-party Bread apps such as BreadBox Aim, open their folder, or build a missing app, then approve its connection on the Integrations page.",
+                "Launch BreadBox Aim"),
+            ["Masking"] = new(
+                "Masking",
+                "Add a rule for keys or devices a game should not see, inspect running apps for suggestions, then apply the rules.",
+                "Add rule"),
+            ["Integrations"] = new(
+                "Integrations",
+                "Enable the local bridge so companion apps such as BreadBox Aim can request input. Approve each client explicitly.",
+                "Enable bridge"),
+            ["VisualMapper"] = new(
+                "Visual Mapper",
+                "Select a key or mouse control and choose a gamepad output, or use Detect input to capture a binding. Save your profile when done.",
+                "Detect input"),
+            ["AnalogLab"] = new(
+                "Analog Lab",
+                "Tune dead zones, response curves and mouse-to-stick sensitivity for the active profile. Changes preview live and save to the profile.",
+                "Save calibration"),
+            ["Trajectories"] = new(
+                "Trajectories",
+                "Create a trajectory for scripted stick movement, add waypoints and test playback before saving it.",
+                "New trajectory"),
+            ["Timeline"] = new(
+                "Timeline",
+                "Start recording to capture translation events into a trace, then filter, inspect and export what reached the virtual controllers.",
+                "Start recording"),
+            ["Macros"] = new(
+                "Macros",
+                "Create a macro from key-press steps or record one live, then run it against the active controller slot.",
+                "New macro"),
+            ["InstallAndUpdate"] = new(
+                "Install & Update",
+                "Check the release feed for a newer version, verify the installation, or install the virtual controller driver when needed.",
+                "Check for updates"),
+            ["Settings"] = new(
+                "Settings",
+                "Adjust window, performance, diagnostics and global hotkey preferences, then save. Changes are validated before they apply.",
+                "Save settings"),
+            ["About"] = new(
+                "About",
+                "Review the build version, credits and project links. The repository button opens the project page in your browser.",
+                "Open repository"),
+        };
+
+    private static readonly HashSet<string> OnboardingExcludedPages =
+        new(StringComparer.OrdinalIgnoreCase) { "Diagnostics", "DiagnosticsLab" };
+
     private readonly BreadHost _host;
     private readonly LogHub _logHub;
     private readonly Action<Action> _dispatch;
@@ -46,9 +120,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _isEmulationStarted;
     private bool _circularDiagnosticsEnabled;
     private bool _isDeveloperModeEnabled;
-    private bool _isSimpleMode;
     private bool _disposed;
     private int _lastPendingApprovalCount;
+    private string _currentPageKey = string.Empty;
+    private bool _isOnboardingVisible;
+    private string _onboardingTitle = string.Empty;
+    private string _onboardingGuide = string.Empty;
+    private string _onboardingActionLabel = string.Empty;
 
     public MainViewModel(
         BreadHost host,
@@ -59,7 +137,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         SettingsService? settingsService = null,
         IStartupRegistration? startupRegistration = null,
         InstallationService? installationService = null,
-        UpdateService? updateService = null)
+        UpdateService? updateService = null,
+        BreadAppsService? appsService = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _logHub = logHub ?? throw new ArgumentNullException(nameof(logHub));
@@ -78,14 +157,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         _settingsService = settingsService;
-        _isSimpleMode = IsSimpleMode;
         _diagnosticsIntervalMs = _settingsService.Current.Diagnostics.RefreshIntervalMs;
         Settings = new SettingsViewModel(
             _settingsService,
             _host,
             startupRegistration ?? new RegistryStartupRegistration());
         // Subscribe to the service rather than the Settings page so shell-driven saves
-        // (for example the Simple/Expert toggle) run the same live-apply path.
+        // run the same live-apply path.
         _settingsService.Changed += OnSettingsSaved;
         _isDeveloperModeEnabled = _settingsService.Current.Diagnostics.DeveloperMode;
         LabService = new DiagnosticsLabService(host, logHub, appVersion: AboutViewModel.ResolveBuildVersion());
@@ -111,6 +189,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Integrations = new IntegrationsViewModel(host, SetStatus, _dispatch, _settingsService);
         Integrations.PropertyChanged += OnIntegrationsPropertyChanged;
         _lastPendingApprovalCount = Integrations.PendingRequests.Count;
+        Apps = new AppsViewModel(SetStatus, _dispatch, appsService);
         About = new AboutViewModel();
 
         var layoutRegistry = new VisualLayoutRegistry();
@@ -155,7 +234,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ClearLogsCommand = new RelayCommand(ClearLogs);
         InstallDriverCommand = new RelayCommand(InstallDriver, () => !IsDriverInstalled);
         NavigateCommand = new RelayCommand<string>(key => RequestNavigation(key ?? string.Empty));
-        SetUiModeCommand = new RelayCommand<string>(mode => SetUiMode(mode ?? AppSettings.DefaultUiMode));
+        OnboardingActionCommand = new RelayCommand(ExecuteOnboardingAction);
+        DismissOnboardingCommand = new RelayCommand(DismissOnboarding);
+        ResetOnboardingCommand = new RelayCommand(ResetOnboarding);
 
         foreach (var entry in logHub.Snapshot())
         {
@@ -189,6 +270,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Integrations page view model (local named-pipe bridge, grants and approvals).</summary>
     public IntegrationsViewModel Integrations { get; }
 
+    /// <summary>Apps page view model (first-party companion apps and their build/launch state).</summary>
+    public AppsViewModel Apps { get; }
+
     public VisualMapperViewModel VisualMapper { get; }
 
     public AnalogLabViewModel AnalogLab { get; }
@@ -203,7 +287,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public ControllerTestingViewModel ControllerTesting { get; }
 
-    /// <summary>First-run setup wizard; also reopened from Home/Settings for a rerun.</summary>
+    /// <summary>First-run setup wizard; also reopened from Settings for a rerun.</summary>
     public SetupViewModel Setup { get; }
 
     public AboutViewModel About { get; }
@@ -229,22 +313,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Current persisted settings snapshot, read by shell window behavior.</summary>
     public AppSettings CurrentSettings => _settingsService.Current;
 
-    /// <summary>True when the shell shows only the everyday Simple pages.</summary>
-    public bool IsSimpleMode => string.Equals(
-        _settingsService.Current.General.UiMode,
-        AppSettings.UiModeSimple,
-        StringComparison.OrdinalIgnoreCase);
+    /// <summary>True when the Diagnostics Lab navigation entry is available.</summary>
+    public bool ShowDiagnosticsLab => IsDeveloperModeEnabled;
 
-    /// <summary>True when the shell shows the full Expert navigation.</summary>
-    public bool IsExpertMode => !IsSimpleMode;
-
-    /// <summary>True when the Diagnostics Lab page is available in the Expert navigation.</summary>
-    public bool ShowDiagnosticsLab => IsExpertMode && IsDeveloperModeEnabled;
-
-    /// <summary>Shell-level navigation key for the Simple landing page.</summary>
-    public const string HomeNavigationKey = "Home";
-
-    /// <summary>Shell-level navigation key for the Expert landing page.</summary>
+    /// <summary>Shell-level landing navigation key.</summary>
     public const string ControllersNavigationKey = "Controllers";
 
     /// <summary>Raised when the shell should navigate to a page named by its navigation key.</summary>
@@ -292,11 +364,40 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public RelayCommand InstallDriverCommand { get; }
 
-    /// <summary>Requests shell navigation by page key (for example "Devices" or "Home").</summary>
+    /// <summary>Requests shell navigation by page key (for example "Devices" or "Controllers").</summary>
     public RelayCommand<string> NavigateCommand { get; }
 
-    /// <summary>Switches the shell between Simple and Expert ("Simple" / "Expert").</summary>
-    public RelayCommand<string> SetUiModeCommand { get; }
+    /// <summary>Runs the current page's one-click onboarding action.</summary>
+    public RelayCommand OnboardingActionCommand { get; }
+
+    /// <summary>Dismisses the current page's onboarding bar and persists the dismissal.</summary>
+    public RelayCommand DismissOnboardingCommand { get; }
+
+    /// <summary>Restores every onboarding bar by clearing persisted dismissals.</summary>
+    public RelayCommand ResetOnboardingCommand { get; }
+
+    public bool IsOnboardingVisible => _isOnboardingVisible;
+
+    public string OnboardingTitle => _onboardingTitle;
+
+    public string OnboardingGuide => _onboardingGuide;
+
+    public string OnboardingActionLabel => _onboardingActionLabel;
+
+    /// <summary>
+    /// Called by the shell whenever the visible page changes so its onboarding bar reflects
+    /// the current page and persisted dismissal state.
+    /// </summary>
+    public void SetCurrentPage(string pageKey)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _currentPageKey = pageKey?.Trim() ?? string.Empty;
+        UpdateOnboardingState();
+    }
 
     /// <summary>Raises <see cref="NavigationRequested"/> for the given page key.</summary>
     public void RequestNavigation(string pageKey)
@@ -619,6 +720,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(TranslationStateText));
         OnPropertyChanged(nameof(TrayStatusText));
         OnPropertyChanged(nameof(DiagnosticsRefreshIntervalMs));
+        UpdateOnboardingActionLabel();
 
         GameProfiles.RefreshActiveState();
         Masking.RefreshStatus();
@@ -657,6 +759,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         LabService.Dispose();
         Integrations.PropertyChanged -= OnIntegrationsPropertyChanged;
         Integrations.Dispose();
+        Apps.Dispose();
         _host.StateChanged -= OnHostStateChanged;
         _host.PresetsChanged -= OnHostPresetsChanged;
         _host.ProfilesChanged -= OnHostProfilesChanged;
@@ -734,7 +837,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void OnIntegrationsPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (_disposed || e.PropertyName != nameof(IntegrationsViewModel.HasPendingRequests))
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(IntegrationsViewModel.ToggleBridgeText))
+        {
+            UpdateOnboardingActionLabel();
+            return;
+        }
+
+        if (e.PropertyName != nameof(IntegrationsViewModel.HasPendingRequests))
         {
             return;
         }
@@ -811,8 +925,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
             SetStatus(
                 e.IsBackupCreated
-                    ? $"The presets file could not be read. A backup was saved to '{e.BackupFilePath}' and built-in presets were restored."
-                    : "The presets file could not be read. Built-in presets were restored.",
+                    ? $"The presets file could not be read. A backup was saved to '{e.BackupFilePath}' and the default preset was restored."
+                    : "The presets file could not be read. The default preset was restored.",
                 true);
         });
     }
@@ -925,43 +1039,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         });
     }
 
-    /// <summary>
-    /// Switches the shell between Simple and Expert, persisting the choice. Returns false when
-    /// the save fails; the current mode is left untouched in that case. Changing mode raises
-    /// <see cref="NavigationRequested"/> with the new mode's landing page.
-    /// </summary>
-    public bool SetUiMode(string mode)
-    {
-        if (_disposed)
-        {
-            return false;
-        }
-
-        var normalized = string.Equals(mode, AppSettings.UiModeSimple, StringComparison.OrdinalIgnoreCase)
-            ? AppSettings.UiModeSimple
-            : AppSettings.UiModeExpert;
-        if (string.Equals(_settingsService.Current.General.UiMode, normalized, StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        var candidate = _settingsService.Current.Clone();
-        candidate.General.UiMode = normalized;
-        var result = _settingsService.Save(candidate, _host);
-        if (!result.Success)
-        {
-            SetStatus(result.Message, true);
-            return false;
-        }
-
-        // SettingsService.Changed ran ApplySettingsSnapshot synchronously during Save, which
-        // updated the mode properties and raised the landing-page navigation request.
-        SetStatus(IsSimpleMode
-            ? "Simple mode on. Everyday pages only."
-            : "Expert mode on. Every page is available.");
-        return true;
-    }
-
     private void OnSettingsSaved(object? sender, AppSettings settings) => ApplySettingsSnapshot(settings);
 
     private void ApplySettingsSnapshot(AppSettings settings)
@@ -983,20 +1060,230 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsDeveloperModeEnabled));
         }
 
-        var wasSimple = _isSimpleMode;
-        _isSimpleMode = IsSimpleMode;
         OnPropertyChanged(nameof(DiagnosticsRefreshIntervalMs));
-        OnPropertyChanged(nameof(IsSimpleMode));
-        OnPropertyChanged(nameof(IsExpertMode));
         OnPropertyChanged(nameof(ShowDiagnosticsLab));
-        if (wasSimple != _isSimpleMode)
-        {
-            NavigationRequested?.Invoke(this, _isSimpleMode ? HomeNavigationKey : ControllersNavigationKey);
-        }
+        UpdateOnboardingState();
 
         Updates.RefreshSettings();
         RefreshFromHost();
         SettingsApplied?.Invoke(this, settings);
+    }
+
+    private void UpdateOnboardingState()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var visible = false;
+        var title = string.Empty;
+        var guide = string.Empty;
+        var actionLabel = string.Empty;
+        if (!string.IsNullOrEmpty(_currentPageKey)
+            && !OnboardingExcludedPages.Contains(_currentPageKey)
+            && OnboardingPages.TryGetValue(_currentPageKey, out var content))
+        {
+            title = content.Title;
+            guide = content.Guide;
+            actionLabel = ResolveOnboardingActionLabel(content.ActionLabel);
+            visible = !IsOnboardingDismissed(_currentPageKey);
+        }
+
+        if (_isOnboardingVisible != visible)
+        {
+            _isOnboardingVisible = visible;
+            OnPropertyChanged(nameof(IsOnboardingVisible));
+        }
+
+        if (_onboardingTitle != title)
+        {
+            _onboardingTitle = title;
+            OnPropertyChanged(nameof(OnboardingTitle));
+        }
+
+        if (_onboardingGuide != guide)
+        {
+            _onboardingGuide = guide;
+            OnPropertyChanged(nameof(OnboardingGuide));
+        }
+
+        if (_onboardingActionLabel != actionLabel)
+        {
+            _onboardingActionLabel = actionLabel;
+            OnPropertyChanged(nameof(OnboardingActionLabel));
+        }
+    }
+
+    private void UpdateOnboardingActionLabel()
+    {
+        if (_disposed || string.IsNullOrEmpty(_currentPageKey))
+        {
+            return;
+        }
+
+        if (!OnboardingPages.TryGetValue(_currentPageKey, out var content))
+        {
+            return;
+        }
+
+        var label = ResolveOnboardingActionLabel(content.ActionLabel);
+        if (string.Equals(_onboardingActionLabel, label, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _onboardingActionLabel = label;
+        OnPropertyChanged(nameof(OnboardingActionLabel));
+    }
+
+    private string ResolveOnboardingActionLabel(string fallback)
+    {
+        if (string.Equals(_currentPageKey, "Controllers", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!_isInputRunning)
+            {
+                return "Start capture";
+            }
+
+            return _isEmulationStarted ? "Open controller testing" : "Start emulation";
+        }
+
+        if (string.Equals(_currentPageKey, "Integrations", StringComparison.OrdinalIgnoreCase))
+        {
+            return Integrations.ToggleBridgeText;
+        }
+
+        return fallback;
+    }
+
+    private bool IsOnboardingDismissed(string pageKey) =>
+        _settingsService.Current.Onboarding?.DismissedPages?.Any(
+            page => string.Equals(page, pageKey, StringComparison.OrdinalIgnoreCase)) == true;
+
+    private void DismissOnboarding()
+    {
+        if (_disposed || !_isOnboardingVisible || string.IsNullOrEmpty(_currentPageKey))
+        {
+            return;
+        }
+
+        if (IsOnboardingDismissed(_currentPageKey))
+        {
+            UpdateOnboardingState();
+            return;
+        }
+
+        var candidate = _settingsService.Current.Clone();
+        candidate.Onboarding.DismissedPages.Add(_currentPageKey);
+        var result = _settingsService.Save(candidate, _host);
+        if (!result.Success)
+        {
+            SetStatus($"Saving the onboarding preference failed: {result.Message}", true);
+            return;
+        }
+
+        UpdateOnboardingState();
+        SetStatus("Onboarding tip dismissed. Reset tips from Settings.");
+    }
+
+    private void ResetOnboarding()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_settingsService.Current.Onboarding.DismissedPages.Count == 0)
+        {
+            UpdateOnboardingState();
+            SetStatus("Onboarding tips are already enabled for every page.");
+            return;
+        }
+
+        var candidate = _settingsService.Current.Clone();
+        candidate.Onboarding.DismissedPages.Clear();
+        var result = _settingsService.Save(candidate, _host);
+        if (!result.Success)
+        {
+            SetStatus($"Resetting onboarding tips failed: {result.Message}", true);
+            return;
+        }
+
+        UpdateOnboardingState();
+        SetStatus("Onboarding tips restored for every page.");
+    }
+
+    private void ExecuteOnboardingAction()
+    {
+        if (_disposed || !_isOnboardingVisible)
+        {
+            return;
+        }
+
+        switch (_currentPageKey.ToLowerInvariant())
+        {
+            case "controllers":
+                if (!_isInputRunning)
+                {
+                    StartCaptureCommand.Execute(null);
+                }
+                else if (!_isEmulationStarted)
+                {
+                    StartEmulationCommand.Execute(null);
+                }
+                else
+                {
+                    RequestNavigation("ControllerTesting");
+                }
+
+                break;
+            case "devices":
+                AutoAssignDevicesCommand.Execute(null);
+                break;
+            case "controllertesting":
+                ControllerTesting.StartRecordingCommand.Execute(null);
+                break;
+            case "presets":
+                Presets.AddPresetCommand.Execute(null);
+                break;
+            case "gameprofiles":
+                GameProfiles.AddProfileCommand.Execute(null);
+                break;
+            case "masking":
+                Masking.AddRuleCommand.Execute(null);
+                break;
+            case "integrations":
+                Integrations.ToggleBridgeCommand.Execute(null);
+                break;
+            case "apps":
+                Apps.LaunchFirstCommand.Execute(null);
+                break;
+            case "visualmapper":
+                VisualMapper.DetectInputCommand.Execute(null);
+                break;
+            case "analoglab":
+                AnalogLab.SaveProfileCommand.Execute(null);
+                break;
+            case "trajectories":
+                Trajectories.NewCommand.Execute(null);
+                break;
+            case "timeline":
+                Timeline.StartCommand.Execute(null);
+                break;
+            case "macros":
+                Macros.NewCommand.Execute(null);
+                break;
+            case "installandupdate":
+                Updates.CheckForUpdatesCommand.Execute(null);
+                break;
+            case "settings":
+                Settings.SaveCommand.Execute(null);
+                break;
+            case "about":
+                About.OpenRepositoryCommand.Execute(null);
+                break;
+        }
     }
 
     /// <summary>

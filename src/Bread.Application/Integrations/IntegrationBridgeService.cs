@@ -567,26 +567,66 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
         }
 
         var now = _timeProvider.GetUtcNow();
-        var entry = new IntegrationGrantEntry(
-            pending.ClientId,
-            pending.ClientName,
-            effective,
-            now,
-            now,
-            pending.ClientIdentity);
-        IntegrationGrantEntry? previousGrant;
-        string? saveError;
-        bool saved;
-        lock (_storeGate)
+        var sessionScoped = _options.IsSessionScopedClientId(pending.ClientId);
+        IntegrationGrantEntry? entry = null;
+        IntegrationGrantEntry? previousGrant = null;
+        string? saveError = null;
+        bool saved = true;
+        if (sessionScoped)
         {
-            _grants.Load();
-            previousGrant = _grants.Find(pending.ClientId);
-            saved = _grants.TryUpsert(entry, out saveError);
-            if (saved)
+            // Session-scoped approvals are never persisted. Remove any stale grant previously
+            // stored for this client id so a restart cannot reuse an old approval. Removal
+            // failures do not block the live-session approval (the id is never auto-approved
+            // from storage), but are surfaced as a transient persist error.
+            string? revokeError = null;
+            var hadStaleGrant = false;
+            lock (_storeGate)
             {
-                // The upsert wrote every in-memory entry, including pending LastSeenUtc updates.
-                _lastSeenDirty = false;
-                _lastSeenPersistedAt = now;
+                _grants.Load();
+                hadStaleGrant = _grants.Find(pending.ClientId) is not null;
+                if (hadStaleGrant)
+                {
+                    _grants.TryRevoke(pending.ClientId, out revokeError);
+                    if (string.IsNullOrEmpty(revokeError))
+                    {
+                        _lastSeenDirty = false;
+                        _lastSeenPersistedAt = now;
+                    }
+                }
+            }
+
+            lock (_gate)
+            {
+                if (!string.IsNullOrEmpty(revokeError))
+                {
+                    SetPersistErrorLocked("grant save failed: " + revokeError);
+                }
+                else
+                {
+                    ClearPersistErrorLocked();
+                }
+            }
+        }
+        else
+        {
+            entry = new IntegrationGrantEntry(
+                pending.ClientId,
+                pending.ClientName,
+                effective,
+                now,
+                now,
+                pending.ClientIdentity);
+            lock (_storeGate)
+            {
+                _grants.Load();
+                previousGrant = _grants.Find(pending.ClientId);
+                saved = _grants.TryUpsert(entry, out saveError);
+                if (saved)
+                {
+                    // The upsert wrote every in-memory entry, including pending LastSeenUtc updates.
+                    _lastSeenDirty = false;
+                    _lastSeenPersistedAt = now;
+                }
             }
         }
 
@@ -612,10 +652,13 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
             return false;
         }
 
-        // The approval grant was persisted, so any earlier transient persist error is stale.
-        lock (_gate)
+        if (!sessionScoped)
         {
-            ClearPersistErrorLocked();
+            // The approval grant was persisted, so any earlier transient persist error is stale.
+            lock (_gate)
+            {
+                ClearPersistErrorLocked();
+            }
         }
 
         List<ClientSession> superseded = new();
@@ -661,8 +704,13 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
         {
             // The request was revoked, superseded, disabled or disconnected while the grant was
             // being written; undo the store write so disk, memory and the wire agree, but only
-            // if the stored grant is still the one this approval wrote.
-            RollbackGrant(pending.ClientId, entry, previousGrant);
+            // if the stored grant is still the one this approval wrote. Session-scoped approvals
+            // never write a grant, so there is nothing to roll back.
+            if (!sessionScoped && entry is not null)
+            {
+                RollbackGrant(pending.ClientId, entry, previousGrant);
+            }
+
             RaiseChanged();
             return false;
         }
@@ -800,9 +848,11 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Revokes a client's grant: removes it from the store, releases contributed state,
-    /// answers pending/approved sessions with <c>revoked</c> and closes their connections.
-    /// Returns false when no grant exists for <paramref name="clientId"/>.
+    /// Revokes a client's grant or live session-scoped approval: removes any persisted grant
+    /// from the store, releases contributed state, answers pending/approved sessions with
+    /// <c>revoked</c> and closes their connections. Session-scoped approvals are never
+    /// persisted, so a live session with no stored grant still revokes cleanly. Returns false
+    /// when neither a grant nor a live session exists for <paramref name="clientId"/>.
     /// Best effort when the grants file cannot be written: the in-memory grant is still removed,
     /// contributed state released and connections closed (the method still returns true and the
     /// failure is recorded in <c>LastError</c>), but the on-disk grant is left in place and can
@@ -815,17 +865,31 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
             return false;
         }
 
-        bool removed;
-        string? saveError;
+        bool grantExists;
+        bool removed = false;
+        string? saveError = null;
         lock (_storeGate)
         {
             _grants.Load();
-            if (_grants.Find(clientId) is null)
+            grantExists = _grants.Find(clientId) is not null;
+            if (grantExists)
             {
-                return false;
+                removed = _grants.TryRevoke(clientId, out saveError);
             }
+        }
 
-            removed = _grants.TryRevoke(clientId, out saveError);
+        bool hasLiveSession;
+        lock (_gate)
+        {
+            hasLiveSession = _pending.Values.Any(pending =>
+                    string.Equals(pending.ClientId, clientId, StringComparison.Ordinal))
+                || _sessions.Values.Any(session =>
+                    string.Equals(session.ClientId, clientId, StringComparison.Ordinal));
+        }
+
+        if (!grantExists && !hasLiveSession)
+        {
+            return false;
         }
 
         if (removed)
@@ -1564,17 +1628,23 @@ public sealed class IntegrationBridgeService : IDisposable, IAsyncDisposable
             return false;
         }
 
-        IntegrationGrantEntry? grant;
-        lock (_storeGate)
+        var sessionScoped = _options.IsSessionScopedClientId(clientId);
+        IntegrationGrantEntry? grant = null;
+        if (!sessionScoped)
         {
-            _grants.Load();
-            grant = _grants.Find(clientId!);
+            lock (_storeGate)
+            {
+                _grants.Load();
+                grant = _grants.Find(clientId!);
+            }
         }
 
-        // A stored grant only auto-approves hello when it is bound to the same executable. A
-        // legacy grant (no identity) or a grant bound to a different executable never
-        // auto-approves; the client is prompted again and approval replaces the grant.
-        var alreadyGranted = grant?.ClientIdentity is not null && grant.ClientIdentity.Matches(identity)
+        // A stored grant only auto-approves hello when it is bound to the same executable and
+        // the client is not session-scoped. Session-scoped clients always require a fresh
+        // approval, and legacy or differently-bound grants never auto-approve either.
+        var alreadyGranted = !sessionScoped
+            && grant?.ClientIdentity is not null
+            && grant.ClientIdentity.Matches(identity)
             ? IntegrationCapabilities.Canonicalize(grant.Capabilities)
             : Array.Empty<string>();
         var missing = requested.Where(capability => !IsSatisfied(alreadyGranted, capability)).ToArray();

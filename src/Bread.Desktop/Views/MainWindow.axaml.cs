@@ -4,8 +4,10 @@ using System;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
+using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Bread.Desktop.ViewModels;
@@ -20,9 +22,17 @@ public partial class MainWindow : ShadUI.Window
 {
     private MainViewModel? _viewModel;
     private Control? _currentPage;
+    private string _currentPageKey = string.Empty;
     private bool _logScrollPending;
     private bool _initialNavigationDone;
     private bool _exitRequested;
+
+    // ShadUI enables an HTMAXBUTTON snap-layout hit test hook on the custom title bar. With
+    // Avalonia 12 that turns the maximize button into a non-client area, so client clicks never
+    // reach the button and maximize does nothing. Allow the template to install its handlers,
+    // then switch the hook off so the title-bar maximize button works like a normal button.
+    private static readonly FieldInfo? SnapLayoutEnabledField =
+        typeof(ShadUI.Window).GetField("_snapLayoutEnabled", BindingFlags.Instance | BindingFlags.NonPublic);
 
     public MainWindow()
     {
@@ -38,6 +48,15 @@ public partial class MainWindow : ShadUI.Window
     /// or application shutdown) instead of hiding to the tray.
     /// </summary>
     public void PrepareForExit() => _exitRequested = true;
+
+    protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
+    {
+        base.OnApplyTemplate(e);
+        if (SnapLayoutEnabledField is not null)
+        {
+            SnapLayoutEnabledField.SetValue(this, false);
+        }
+    }
 
     /// <summary>Shows and activates the window from the tray or a second-instance activation.</summary>
     public void ShowFromTray()
@@ -133,11 +152,7 @@ public partial class MainWindow : ShadUI.Window
         }
 
         _initialNavigationDone = true;
-        // Fresh profiles start in Simple and land on Home; Expert profiles land on Controllers.
-        var landing = _viewModel?.IsSimpleMode == true
-            ? ShellNavigation.Home
-            : ShellNavigation.Controllers;
-        NavigateByKey(landing);
+        NavigateByKey(ShellNavigation.Controllers);
     }
 
     private void OnNavItemClick(object? sender, RoutedEventArgs e)
@@ -158,9 +173,11 @@ public partial class MainWindow : ShadUI.Window
             return;
         }
 
+        _currentPageKey = pageKey;
         if (_currentPage?.GetType() == pageType)
         {
             UpdateNavSelection(pageKey);
+            _viewModel?.SetCurrentPage(pageKey);
             return;
         }
 
@@ -169,6 +186,7 @@ public partial class MainWindow : ShadUI.Window
         _currentPage = page;
         PageHost.Content = page;
         UpdateNavSelection(pageKey);
+        _viewModel?.SetCurrentPage(pageKey);
     }
 
     private void UpdateNavSelection(string pageKey)
@@ -187,6 +205,10 @@ public partial class MainWindow : ShadUI.Window
         {
             _viewModel.LogEntries.CollectionChanged += OnLogEntriesChanged;
             _viewModel.NavigationRequested += OnNavigationRequested;
+            if (!string.IsNullOrEmpty(_currentPageKey))
+            {
+                _viewModel.SetCurrentPage(_currentPageKey);
+            }
         }
 
         if (_currentPage is not null)

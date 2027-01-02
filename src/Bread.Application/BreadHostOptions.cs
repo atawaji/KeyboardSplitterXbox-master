@@ -94,4 +94,14 @@ public sealed class BreadHostOptions
 
     /// <summary>Gets the maximum concurrent integrations client connections.</summary>
     public int IntegrationMaxConnections { get; init; } = IntegrationProtocol.MaxConnections;
+
+    /// <summary>
+    /// Gets client id prefixes whose integration approvals are scoped to the live connection
+    /// only. Defaults to <c>breadbox.aim</c> covering <c>breadbox.aim</c> and
+    /// <c>breadbox.aim.*</c>.
+    /// </summary>
+    public IReadOnlyList<string> IntegrationSessionScopedClientIdPrefixes { get; init; } = new[] { "breadbox.aim" };
+
+    /// <summary>Gets an optional predicate that marks integration client ids as session-scoped.</summary>
+    public Func<string, bool>? IntegrationSessionScopedClientPredicate { get; init; }
 }

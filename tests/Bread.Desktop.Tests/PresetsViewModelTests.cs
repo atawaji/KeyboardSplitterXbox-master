@@ -17,7 +17,7 @@ public class PresetsViewModelTests
         new(host, status.Report, isPointerOverAppUi: pointerOverAppUi);
 
     [Fact]
-    public void Constructor_LoadsBuiltInPresetAndDisablesEditing()
+    public void Constructor_LoadsEditableDefaultPreset()
     {
         using var fixture = new HostFixture();
         using var host = fixture.CreateHost();
@@ -26,17 +26,17 @@ public class PresetsViewModelTests
 
         var item = Assert.Single(vm.PresetItems);
         Assert.Equal("default", item.Model.Name);
-        Assert.True(item.IsProtected);
-        Assert.Equal("Built-in", item.BadgeText);
+        Assert.False(item.IsProtected);
+        Assert.Equal("Editable", item.BadgeText);
         Assert.Same(item, vm.SelectedPresetItem);
         Assert.True(vm.HasSelectedPreset);
-        Assert.False(vm.CanEditSelectedPreset);
+        Assert.True(vm.CanEditSelectedPreset);
         Assert.Same(host.PresetManager.FindPreset("default"), vm.SelectedPreset);
         Assert.Equal(SocdMode.None, vm.SelectedPresetSocd);
-        Assert.False(vm.DeletePresetCommand.CanExecute(null));
+        Assert.True(vm.DeletePresetCommand.CanExecute(null));
         Assert.True(vm.DuplicatePresetCommand.CanExecute(null));
         Assert.False(vm.AddPresetCommand.CanExecute(null));
-        Assert.False(vm.AddButtonBindingCommand.CanExecute(null));
+        Assert.True(vm.AddButtonBindingCommand.CanExecute(null));
         Assert.False(vm.RemoveButtonBindingCommand.CanExecute(null));
         Assert.True(vm.SavePresetsCommand.CanExecute(null));
         Assert.True(vm.ReloadPresetsCommand.CanExecute(null));
@@ -76,7 +76,7 @@ public class PresetsViewModelTests
         Assert.Equal(2, vm.PresetItems.Count);
         var item = vm.SelectedPresetItem!;
         Assert.Equal("custom", item.Model.Name);
-        Assert.Equal("Custom", item.BadgeText);
+        Assert.Equal("Editable", item.BadgeText);
         Assert.False(item.IsProtected);
         Assert.True(vm.CanEditSelectedPreset);
         Assert.True(vm.DeletePresetCommand.CanExecute(null));
@@ -153,11 +153,11 @@ public class PresetsViewModelTests
         Assert.Contains(nameof(PresetItemViewModel.Summary), properties);
 
         var changedAfterRename = changed;
-        var builtIn = vm.PresetItems.First(entry => entry.IsProtected);
-        builtIn.Name = "hacked";
+        var defaultItem = vm.PresetItems.Single(entry => entry.Model.Name == "default");
+        defaultItem.Name = "default-edited";
 
-        Assert.Equal("default", builtIn.Model.Name);
-        Assert.Equal(changedAfterRename, changed);
+        Assert.Equal("default-edited", defaultItem.Model.Name);
+        Assert.Equal(changedAfterRename + 1, changed);
     }
 
     [Fact]
@@ -248,17 +248,18 @@ public class PresetsViewModelTests
     }
 
     [Fact]
-    public void RowRemoveCommands_RemoveCustomButtonAndOtherMappings_ButStayUnavailableOnBuiltIn()
+    public void RowRemoveCommands_RemoveButtonAndOtherMappings()
     {
         using var fixture = new HostFixture();
         using var host = fixture.CreateHost();
         var status = new StatusRecorder();
         var vm = CreateViewModel(host, status);
 
-        // Built-in preset rows expose no remove command.
-        Assert.All(vm.ButtonBindings, binding => Assert.Null(binding.RemoveCommand));
-        Assert.All(vm.OtherBindings, binding => Assert.Null(binding.RemoveCommand));
-        Assert.False(vm.ToggleKeyCaptureCommand.CanExecute(null));
+        // The seeded default preset is editable and exposes remove commands.
+        Assert.NotEmpty(vm.ButtonBindings);
+        Assert.All(vm.ButtonBindings, binding => Assert.NotNull(binding.RemoveCommand));
+        Assert.All(vm.OtherBindings, binding => Assert.NotNull(binding.RemoveCommand));
+        Assert.True(vm.ToggleKeyCaptureCommand.CanExecute(null));
 
         vm.NewPresetName = "custom";
         vm.AddPresetCommand.Execute(null);
@@ -373,9 +374,9 @@ public class PresetsViewModelTests
         // Switching presets stops an active capture.
         vm.ToggleKeyCaptureCommand.Execute(null);
         Assert.True(vm.IsCapturingKey);
-        vm.SelectedPresetItem = vm.PresetItems.Single(entry => entry.IsProtected);
+        vm.SelectedPresetItem = vm.PresetItems.Single(entry => entry.Model.Name == "default");
         Assert.False(vm.IsCapturingKey);
-        Assert.False(vm.ToggleKeyCaptureCommand.CanExecute(null));
+        Assert.True(vm.ToggleKeyCaptureCommand.CanExecute(null));
     }
 
     [Fact]
@@ -613,7 +614,7 @@ public class PresetsViewModelTests
     }
 
     [Fact]
-    public void DeletePreset_RemovesCustomPresetButKeepsBuiltIn()
+    public void DeletePreset_RemovesSelectedPresetAndKeepsFactoryDefaultImmutable()
     {
         using var fixture = new HostFixture();
         using var host = fixture.CreateHost();
@@ -630,10 +631,10 @@ public class PresetsViewModelTests
         Assert.Single(vm.PresetItems);
         Assert.Null(host.PresetManager.FindPreset("temporary"));
         Assert.Equal("default", vm.SelectedPreset?.Name);
-        Assert.True(vm.SelectedPresetItem?.IsProtected ?? false);
+        Assert.False(vm.SelectedPresetItem?.IsProtected ?? true);
         Assert.Equal("Preset 'temporary' deleted. Save presets to persist the change.", status.Last.Message);
         Assert.False(status.Last.IsError);
-        Assert.False(vm.DeletePresetCommand.CanExecute(null));
+        Assert.True(vm.DeletePresetCommand.CanExecute(null));
         Assert.False(host.PresetManager.DeletePreset(Preset.Default));
     }
 

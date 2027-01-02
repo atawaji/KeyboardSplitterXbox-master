@@ -414,33 +414,34 @@ public partial class Preset : IPreset
 
     private static Preset CreateDefaultPreset()
     {
+        // Mirrors Downloads/defaultpsp.xml literally by control ids.
         var preset = new Preset { Name = "default" };
-        preset.Buttons.Add(new PresetButton((uint)XboxButton.Start, InputKey.Escape));
-        preset.Buttons.Add(new PresetButton((uint)XboxButton.Back, InputKey.Backspace));
-        preset.Buttons.Add(new PresetButton((uint)XboxButton.LeftThumb, InputKey.LeftShift));
-        preset.Buttons.Add(new PresetButton((uint)XboxButton.RightThumb, InputKey.RightShift));
-        preset.Buttons.Add(new PresetButton((uint)XboxButton.LeftBumper, InputKey.Z));
-        preset.Buttons.Add(new PresetButton((uint)XboxButton.RightBumper, InputKey.C));
-        preset.Buttons.Add(new PresetButton((uint)XboxButton.Guide, InputKey.LeftWindows));
-        preset.Buttons.Add(new PresetButton((uint)XboxButton.A, InputKey.S));
-        preset.Buttons.Add(new PresetButton((uint)XboxButton.B, InputKey.D));
+        preset.Buttons.Add(new PresetButton((uint)XboxButton.Start, InputKey.G));
+        preset.Buttons.Add(new PresetButton((uint)XboxButton.Back, InputKey.J));
+        preset.Buttons.Add(new PresetButton((uint)XboxButton.LeftThumb, InputKey.N));
+        preset.Buttons.Add(new PresetButton((uint)XboxButton.RightThumb, InputKey.M));
+        preset.Buttons.Add(new PresetButton((uint)XboxButton.LeftBumper, InputKey.Q));
+        preset.Buttons.Add(new PresetButton((uint)XboxButton.RightBumper, InputKey.E));
+        preset.Buttons.Add(new PresetButton((uint)XboxButton.Guide, InputKey.B));
+        preset.Buttons.Add(new PresetButton((uint)XboxButton.A, InputKey.Z));
+        preset.Buttons.Add(new PresetButton((uint)XboxButton.B, InputKey.X));
         preset.Buttons.Add(new PresetButton((uint)XboxButton.X, InputKey.A));
-        preset.Buttons.Add(new PresetButton((uint)XboxButton.Y, InputKey.W));
-        preset.Triggers.Add(new PresetTrigger((uint)XboxTrigger.Left, InputKey.Q));
-        preset.Triggers.Add(new PresetTrigger((uint)XboxTrigger.Right, InputKey.E));
+        preset.Buttons.Add(new PresetButton((uint)XboxButton.Y, InputKey.S));
+        preset.Triggers.Add(new PresetTrigger((uint)XboxTrigger.Left, InputKey.Tab));
+        preset.Triggers.Add(new PresetTrigger((uint)XboxTrigger.Right, InputKey.R));
         preset.Axes.Add(new PresetAxis((uint)XboxAxis.X, (short)XboxAxisPosition.Min, InputKey.Left));
         preset.Axes.Add(new PresetAxis((uint)XboxAxis.X, (short)XboxAxisPosition.Max, InputKey.Right));
         preset.Axes.Add(new PresetAxis((uint)XboxAxis.Y, (short)XboxAxisPosition.Min, InputKey.Down));
         preset.Axes.Add(new PresetAxis((uint)XboxAxis.Y, (short)XboxAxisPosition.Max, InputKey.Up));
-        preset.Axes.Add(new PresetAxis((uint)XboxAxis.Rx, (short)XboxAxisPosition.Min, InputKey.Numpad4));
-        preset.Axes.Add(new PresetAxis((uint)XboxAxis.Rx, (short)XboxAxisPosition.Max, InputKey.Numpad6));
-        preset.Axes.Add(new PresetAxis((uint)XboxAxis.Ry, (short)XboxAxisPosition.Min, InputKey.Numpad2));
-        preset.Axes.Add(new PresetAxis((uint)XboxAxis.Ry, (short)XboxAxisPosition.Max, InputKey.Numpad8));
-        preset.Dpads.Add(new PresetDpad((int)XboxDpadDirection.Up, InputKey.I));
-        preset.Dpads.Add(new PresetDpad((int)XboxDpadDirection.Down, InputKey.K));
-        preset.Dpads.Add(new PresetDpad((int)XboxDpadDirection.Left, InputKey.J));
-        preset.Dpads.Add(new PresetDpad((int)XboxDpadDirection.Right, InputKey.L));
-        preset.CustomFunctions.Add(new PresetCustom((uint)XboxButton.A, InputKey.Enter));
+        preset.Axes.Add(new PresetAxis((uint)XboxAxis.Rx, (short)XboxAxisPosition.Min, InputKey.C));
+        preset.Axes.Add(new PresetAxis((uint)XboxAxis.Rx, (short)XboxAxisPosition.Max, InputKey.RightAlt));
+        preset.Axes.Add(new PresetAxis((uint)XboxAxis.Ry, (short)XboxAxisPosition.Min, InputKey.V));
+        preset.Axes.Add(new PresetAxis((uint)XboxAxis.Ry, (short)XboxAxisPosition.Max, InputKey.F));
+        preset.Dpads.Add(new PresetDpad((int)XboxDpadDirection.Up, InputKey.Numpad8));
+        preset.Dpads.Add(new PresetDpad((int)XboxDpadDirection.Down, InputKey.Numpad2));
+        preset.Dpads.Add(new PresetDpad((int)XboxDpadDirection.Left, InputKey.Numpad4));
+        preset.Dpads.Add(new PresetDpad((int)XboxDpadDirection.Right, InputKey.Numpad6));
+        preset.CustomFunctions.Add(new PresetCustom((uint)XboxCustomFunction.Button_A, InputKey.Enter));
         return preset;
     }
 

@@ -8,15 +8,18 @@ using Microsoft.Extensions.Logging;
 
 /// <summary>
 /// UI-agnostic equivalent of the legacy <c>PresetDataManager</c>: loads, backs up and persists
-/// user presets while keeping built-in (immutable) presets in memory. File persistence and
-/// backups are delegated to <see cref="IPresetRepository"/>; validation, cloning, comparison
-/// and reset live on the preset models.
+/// presets, writes the native <c>.breadctrl</c> library by default and migrates legacy
+/// <c>splitter_presets.xml</c> libraries on first load. File persistence and backups are
+/// delegated to <see cref="IPresetRepository"/>; validation, cloning, comparison and reset
+/// live on the preset models.
 /// </summary>
 public sealed class PresetManager
 {
-    public const string PresetsFileName = "splitter_presets.xml";
+    public const string PresetsFileName = "splitter_presets.breadctrl";
 
-    public const string BackupFileName = "splitter_presets_backup.xml";
+    public const string BackupFileName = "splitter_presets_backup.breadctrl";
+
+    public const string LegacyPresetsFileName = "splitter_presets.xml";
 
     private readonly ILogger<PresetManager>? _logger;
     private readonly IPresetRepository _repository;
@@ -76,7 +79,7 @@ public sealed class PresetManager
 
         if (!File.Exists(PresetsFilePath))
         {
-            return true;
+            return TryMigrateLegacyPresets();
         }
 
         try
@@ -156,17 +159,14 @@ public sealed class PresetManager
     public bool DeletePreset(Preset preset)
     {
         ArgumentNullException.ThrowIfNull(preset);
-        if (IsProtectedPreset(preset.Name))
-        {
-            return false;
-        }
-
         return _data.Presets.Remove(preset);
     }
 
-    public bool IsProtectedPreset(string? presetName) =>
-        presetName is not null
-        && Preset.ImmutablePresets.Any(x => string.Equals(x.Name, presetName, StringComparison.InvariantCultureIgnoreCase));
+    /// <summary>
+    /// Retained for API compatibility. Every preset in the manager is user editable, so no
+    /// preset is protected from editing, resetting, renaming or deletion.
+    /// </summary>
+    public bool IsProtectedPreset(string? presetName) => false;
 
     public Preset? FindPreset(string presetName) =>
         Presets.FirstOrDefault(x => string.Equals(x.Name, presetName, StringComparison.OrdinalIgnoreCase));
@@ -177,26 +177,16 @@ public sealed class PresetManager
     public bool IsPresetChanged(Preset preset)
     {
         ArgumentNullException.ThrowIfNull(preset);
-        if (IsProtectedPreset(preset.Name))
-        {
-            return false;
-        }
-
         return CompareWithSaved(preset) is not { AreEqual: true };
     }
 
     /// <summary>
     /// Returns a detailed comparison against the saved copy, or <see langword="null"/> when
-    /// the preset is protected or no saved copy exists yet.
+    /// no saved copy exists yet.
     /// </summary>
     public PresetComparison? CompareWithSaved(Preset preset)
     {
         ArgumentNullException.ThrowIfNull(preset);
-
-        if (IsProtectedPreset(preset.Name))
-        {
-            return PresetComparer.Compare(preset, preset);
-        }
 
         if (!Presets.Contains(preset))
         {
@@ -223,19 +213,13 @@ public sealed class PresetManager
     }
 
     /// <summary>
-    /// Reverts a custom preset in place to the version last saved on disk. Returns false
-    /// with a reason when the preset has never been saved, is protected or is not loaded.
+    /// Reverts a preset in place to the version last saved on disk. Returns false with a
+    /// reason when the preset has never been saved or is not loaded.
     /// </summary>
     public bool ResetPreset(Preset preset, out string? error)
     {
         ArgumentNullException.ThrowIfNull(preset);
         error = null;
-
-        if (IsProtectedPreset(preset.Name))
-        {
-            error = "Built-in presets cannot be reset.";
-            return false;
-        }
 
         if (!Presets.Contains(preset))
         {
@@ -253,8 +237,7 @@ public sealed class PresetManager
         {
             var fileData = PresetData.Deserialize(PresetsFilePath);
             var original = fileData.Presets.FirstOrDefault(x =>
-                !IsProtectedPreset(x.Name)
-                && string.Equals(x.Name, preset.Name, StringComparison.Ordinal));
+                string.Equals(x.Name, preset.Name, StringComparison.Ordinal));
             if (original is null)
             {
                 error = $"Preset '{preset.Name}' has no saved copy to reset to.";
@@ -272,7 +255,53 @@ public sealed class PresetManager
         }
     }
 
-    /// <summary>True when any custom preset differs from the saved file or is not saved yet.</summary>
+    /// <summary>True when any preset differs from the saved file or is not saved yet.</summary>
     public bool HasUnsavedChanges() =>
-        _data.Presets.Any(preset => !IsProtectedPreset(preset.Name) && IsPresetChanged(preset));
+        _data.Presets.Any(IsPresetChanged);
+
+    private bool TryMigrateLegacyPresets()
+    {
+        if (!string.Equals(Path.GetFileName(PresetsFilePath), PresetsFileName, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var directory = Path.GetDirectoryName(Path.GetFullPath(PresetsFilePath)) ?? string.Empty;
+        var legacyPath = Path.Combine(directory, LegacyPresetsFileName);
+        if (!File.Exists(legacyPath))
+        {
+            return true;
+        }
+
+        try
+        {
+            var legacyData = PresetData.Deserialize(legacyPath);
+            _data = legacyData;
+            try
+            {
+                // Persist the migrated library without touching the legacy XML file.
+                _repository.Save(_data);
+                _logger?.LogInformation(
+                    "Migrated legacy presets from {LegacyFile} to {File}",
+                    legacyPath,
+                    PresetsFilePath);
+            }
+            catch (Exception saveException)
+            {
+                _logger?.LogWarning(
+                    saveException,
+                    "Legacy presets were loaded from {LegacyFile} but could not be migrated to {File}",
+                    legacyPath,
+                    PresetsFilePath);
+            }
+
+            return true;
+        }
+        catch (Exception exception)
+        {
+            LastLoadError = exception;
+            _logger?.LogError(exception, "Reading legacy presets file [{File}] failed", legacyPath);
+            return false;
+        }
+    }
 }

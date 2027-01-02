@@ -6,7 +6,9 @@ using System.Text;
 using System.Xml.Serialization;
 
 /// <summary>
-/// Root of the <c>splitter_presets.xml</c> file and owner of the preset collection.
+/// Root of the preset library file and owner of the preset collection. Bread writes the
+/// compact native <c>.breadctrl</c> format by default while legacy <c>.xml</c> library files
+/// remain readable and are migrated to <c>.breadctrl</c>.
 /// </summary>
 /// <remarks>
 /// The XML layout is kept compatible with presets saved by earlier versions of Keyboard Splitter.
@@ -22,7 +24,7 @@ public class PresetData
     public PresetData()
     {
         Presets = new ObservableCollection<Preset>();
-        InsertImmutablePresets(this);
+        EnsureDefaultPreset();
     }
 
     [XmlAttribute("schemaVersion")]
@@ -31,6 +33,21 @@ public class PresetData
     [XmlElement("preset")]
     public ObservableCollection<Preset> Presets { get; set; }
 
+    /// <summary>
+    /// Ensures the library contains an independently editable preset named
+    /// <see cref="Preset.Default"/>. Saved presets (including a user edited <c>default</c>)
+    /// are never replaced or removed.
+    /// </summary>
+    public void EnsureDefaultPreset()
+    {
+        if (Presets.Any(preset => string.Equals(preset?.Name, Preset.Default.Name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        Presets.Insert(0, Preset.Default.DeepClone());
+    }
+
     public static PresetData Deserialize(string path)
     {
         if (!File.Exists(path))
@@ -38,41 +55,55 @@ public class PresetData
             throw new FileNotFoundException("Presets file was not found.", path);
         }
 
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var data = PresetXmlSerializer.Deserialize(stream);
-
-        // Protected presets are never persisted; always re-insert the current built-in versions.
-        var array = new Preset[data.Presets.Count];
-        data.Presets.CopyTo(array, 0);
-        foreach (var item in array)
+        PresetData data;
+        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            if (Preset.ImmutablePresets.Any(x => string.Equals(x.Name, item.Name, StringComparison.InvariantCultureIgnoreCase)))
+            if (PresetBinarySerializer.HasMagic(stream))
             {
-                data.Presets.Remove(item);
+                data = PresetBinarySerializer.Deserialize(stream);
+            }
+            else
+            {
+                data = PresetXmlSerializer.Deserialize(stream);
             }
         }
 
-        InsertImmutablePresets(data);
         data.SchemaVersion = CurrentSchemaVersion;
+        data.EnsureDefaultPreset();
         return data;
     }
 
     public void Serialize(string path)
     {
-        var filteredData = CreatePersistableCopy();
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        SchemaVersion = CurrentSchemaVersion;
+        if (IsBinaryPath(path))
+        {
+            PresetBinarySerializer.WriteFileAtomically(path, this);
+            return;
+        }
+
         var serializer = new XmlSerializer(GetType());
         using var writer = new StreamWriter(path, append: false, encoding: Encoding.Unicode);
-        serializer.Serialize(writer, filteredData);
+        serializer.Serialize(writer, this);
     }
 
     /// <summary>
     /// Serializes to a temporary file in the same directory, flushes it to disk and
     /// atomically moves it over the target path. Prevents partial writes from corrupting
-    /// the presets file.
+    /// the presets file. The <c>.breadctrl</c> extension selects the native binary format;
+    /// every other extension keeps the legacy UTF-16 XML format.
     /// </summary>
     public void SerializeAtomically(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        SchemaVersion = CurrentSchemaVersion;
+        if (IsBinaryPath(path))
+        {
+            PresetBinarySerializer.WriteFileAtomically(path, this);
+            return;
+        }
+
         var fullPath = Path.GetFullPath(path);
         var directory = Path.GetDirectoryName(fullPath) ?? string.Empty;
         if (!string.IsNullOrEmpty(directory))
@@ -83,12 +114,11 @@ public class PresetData
         var tempPath = Path.Combine(directory, $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
         try
         {
-            var filteredData = CreatePersistableCopy();
             var serializer = new XmlSerializer(GetType());
             using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var writer = new StreamWriter(stream, Encoding.Unicode, bufferSize: 4096, leaveOpen: true))
             {
-                serializer.Serialize(writer, filteredData);
+                serializer.Serialize(writer, this);
                 writer.Flush();
                 stream.Flush(flushToDisk: true);
             }
@@ -110,31 +140,6 @@ public class PresetData
         }
     }
 
-    private PresetData CreatePersistableCopy()
-    {
-        var filteredPresets = new ObservableCollection<Preset>();
-        foreach (var preset in Presets)
-        {
-            if (Preset.ImmutablePresets.Any(x => string.Equals(x.Name, preset.Name, StringComparison.InvariantCultureIgnoreCase)))
-            {
-                continue;
-            }
-
-            filteredPresets.Add(preset);
-        }
-
-        return new PresetData
-        {
-            SchemaVersion = CurrentSchemaVersion,
-            Presets = filteredPresets,
-        };
-    }
-
-    private static void InsertImmutablePresets(PresetData data)
-    {
-        for (var i = 0; i < Preset.ImmutablePresets.Count; i++)
-        {
-            data.Presets.Insert(i, Preset.ImmutablePresets[i]);
-        }
-    }
+    public static bool IsBinaryPath(string path) =>
+        string.Equals(Path.GetExtension(path), PresetBinarySerializer.FileExtension, StringComparison.OrdinalIgnoreCase);
 }

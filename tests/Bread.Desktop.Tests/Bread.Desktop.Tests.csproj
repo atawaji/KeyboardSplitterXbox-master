@@ -30,6 +30,7 @@
     <Content Include="..\..\src\Bread.Desktop\Themes\Styles.axaml" Link="UiSnapshot\Styles.axaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\src\Bread.Desktop\App.axaml" Link="UiSnapshot\App.axaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\src\Bread.Desktop\Views\Pages\IntegrationsPage.axaml" Link="UiSnapshot\IntegrationsPage.axaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\src\Bread.Desktop\Views\Pages\AppsPage.axaml" Link="UiSnapshot\AppsPage.axaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\src\Bread.Desktop\Views\MainWindow.axaml" Link="UiSnapshot\MainWindow.axaml" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 

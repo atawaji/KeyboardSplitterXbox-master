@@ -30,8 +30,9 @@ public interface IPresetRepository
 }
 
 /// <summary>
-/// File-system repository for the legacy UTF-16 XML presets file. Serialization is
-/// delegated to <see cref="PresetXmlSerializer"/>.
+/// File-system repository for the presets library. The native <c>.breadctrl</c> format is
+/// selected by extension; legacy UTF-16 XML files remain readable and writable. Serialization
+/// is delegated to <see cref="PresetBinarySerializer"/> and <see cref="PresetXmlSerializer"/>.
 /// </summary>
 public sealed class PresetRepository : IPresetRepository
 {
@@ -46,9 +47,24 @@ public sealed class PresetRepository : IPresetRepository
 
         PresetsFilePath = presetsFilePath;
         BackupFilePath = string.IsNullOrWhiteSpace(backupFilePath)
-            ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(presetsFilePath)) ?? string.Empty, "splitter_presets_backup.xml")
+            ? DeriveBackupPath(presetsFilePath)
             : backupFilePath;
         _logger = logger;
+    }
+
+    /// <summary>Computes the default backup file next to the presets file, keeping its extension.</summary>
+    public static string DeriveBackupPath(string presetsFilePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(presetsFilePath);
+        var directory = Path.GetDirectoryName(Path.GetFullPath(presetsFilePath)) ?? string.Empty;
+        var fileName = Path.GetFileNameWithoutExtension(presetsFilePath);
+        var extension = Path.GetExtension(presetsFilePath);
+        if (string.IsNullOrEmpty(extension))
+        {
+            extension = ".xml";
+        }
+
+        return Path.Combine(directory, $"{fileName}_backup{extension}");
     }
 
     public string PresetsFilePath { get; }

@@ -19,13 +19,22 @@ public class MaskingViewModelTests
 
         public IReadOnlyList<HidMaskingRule> Rules => _rules;
 
+        public IReadOnlyList<HidShimProcessCandidate> ProcessSuggestions { get; set; } =
+            Array.Empty<HidShimProcessCandidate>();
+
         public int ApplyCount { get; private set; }
 
         public int ClearCount { get; private set; }
 
+        public int RefreshProxyPathCount { get; private set; }
+
         public bool ThrowOnApply { get; set; }
 
         public bool ThrowOnClear { get; set; }
+
+        public void RefreshProxyPath() => RefreshProxyPathCount++;
+
+        public IReadOnlyList<HidShimProcessCandidate> FindRunningProcessSuggestions() => ProcessSuggestions;
 
         public HidMaskingResult ApplyResult { get; set; } = new(true, @"C:\fake\rules.json", new[] { 7 }, "applied");
 
@@ -66,13 +75,99 @@ public class MaskingViewModelTests
         }
     }
 
+    private sealed class StubInstaller : IHidShimInstaller
+    {
+        public string InstallDirectory => @"C:\fake\hidshim\bin";
+
+        public string RollbackDirectory => @"C:\fake\hidshim\rollback";
+
+        public string BundledArtifactsDirectory => @"C:\fake\hidshim\bundled";
+
+        public HidShimInstallationStatus Status { get; set; } = new(
+            BundledAvailable: true,
+            BundledVersion: "2.0.0-pre",
+            BundledError: null,
+            IsInstalled: false,
+            InstalledVersion: null,
+            InstalledExecutablePath: null,
+            HasRollback: false,
+            RollbackVersion: null,
+            UpdateAvailable: false,
+            InstalledError: null);
+
+        public HidShimInstallResult InstallResult { get; set; } = new(
+            true,
+            "Installed hidshim 2.0.0-pre.",
+            "2.0.0-pre",
+            Updated: true,
+            ExecutablePath: @"C:\fake\hidshim\bin\hidshim.exe");
+
+        public HidShimInstallResult RollbackResult { get; set; } = new(
+            true,
+            "Rolled back hidshim to 1.0.0.",
+            "1.0.0",
+            RolledBack: true,
+            ExecutablePath: @"C:\fake\hidshim\bin\hidshim.exe");
+
+        public int InspectCount { get; private set; }
+
+        public int InstallCount { get; private set; }
+
+        public int RollbackCount { get; private set; }
+
+        public HidShimInstallationStatus Inspect()
+        {
+            InspectCount++;
+            return Status;
+        }
+
+        public HidShimInstallResult InstallOrUpdate()
+        {
+            InstallCount++;
+            if (InstallResult.Success)
+            {
+                var v = InstallResult.Version ?? "2.0.0-pre";
+                Status = Status with
+                {
+                    IsInstalled = true,
+                    InstalledVersion = v,
+                    InstalledExecutablePath = InstallResult.ExecutablePath,
+                    UpdateAvailable = false,
+                    InstalledError = null,
+                };
+            }
+
+            return InstallResult;
+        }
+
+        public HidShimInstallResult Rollback()
+        {
+            RollbackCount++;
+            if (RollbackResult.Success)
+            {
+                var v = RollbackResult.Version ?? "1.0.0";
+                Status = Status with
+                {
+                    IsInstalled = true,
+                    InstalledVersion = v,
+                    HasRollback = false,
+                    RollbackVersion = null,
+                    UpdateAvailable = true,
+                };
+            }
+
+            return RollbackResult;
+        }
+    }
+
     private static MaskingViewModel CreateViewModel(
         BreadHost host,
         StatusRecorder status) => new(host, status.Report);
 
     private static BreadHost CreateHostWithMasking(
         HostFixture fixture,
-        StubMaskingService masking) =>
+        StubMaskingService masking,
+        IHidShimInstaller? installer = null) =>
         new(
             fixture.Options,
             fixture.Monitor,
@@ -80,7 +175,8 @@ public class MaskingViewModelTests
             fixture.CreateGamepad,
             masking,
             fixture.Processes,
-            fixture.Time);
+            fixture.Time,
+            hidShimInstaller: installer);
 
     [Fact]
     public void Constructor_WithAvailableService_LoadsRulesAndAvailability()
@@ -449,6 +545,153 @@ public class MaskingViewModelTests
 
         Assert.Equal(clearCount, fixture.Masking.ApplyCount);
         Assert.Equal(statusCount, status.Entries.Count);
+    }
+
+    [Fact]
+    public void InstallerCommands_InstallUpdateRollbackAndRefreshProxyStatus()
+    {
+        using var fixture = new HostFixture();
+        var masking = new StubMaskingService { IsAvailable = false, ProxyPath = null };
+        var installer = new StubInstaller
+        {
+            Status = new HidShimInstallationStatus(
+                BundledAvailable: true,
+                BundledVersion: "2.0.0-pre",
+                BundledError: null,
+                IsInstalled: false,
+                InstalledVersion: null,
+                InstalledExecutablePath: null,
+                HasRollback: false,
+                RollbackVersion: null,
+                UpdateAvailable: false,
+                InstalledError: null),
+        };
+        using var host = CreateHostWithMasking(fixture, masking, installer);
+        var status = new StatusRecorder();
+        var vm = CreateViewModel(host, status);
+
+        Assert.True(vm.HasInstaller);
+        Assert.False(vm.IsHelperInstalled);
+        Assert.True(vm.CanInstallOrUpdate);
+        Assert.False(vm.CanRollback);
+        Assert.True(vm.InstallOrUpdateHelperCommand.CanExecute(null));
+        Assert.False(vm.RollbackHelperCommand.CanExecute(null));
+        Assert.Equal("Not installed", vm.InstalledVersionText);
+        Assert.Equal("2.0.0-pre", vm.BundledVersionText);
+        Assert.Equal("None", vm.RollbackVersionText);
+        Assert.Contains("ready to install", vm.InstallerStatusText, StringComparison.OrdinalIgnoreCase);
+
+        vm.InstallOrUpdateHelperCommand.Execute(null);
+
+        Assert.Equal(1, installer.InstallCount);
+        Assert.Equal(1, masking.RefreshProxyPathCount);
+        Assert.True(vm.IsHelperInstalled);
+        Assert.False(vm.CanInstallOrUpdate);
+        Assert.Equal("2.0.0-pre", vm.InstalledVersionText);
+        Assert.Equal("Installed hidshim 2.0.0-pre.", status.Last.Message);
+        Assert.False(status.Last.IsError);
+
+        // Simulate an update becoming available with a rollback copy present.
+        installer.Status = installer.Status with
+        {
+            BundledVersion = "3.0.0",
+            UpdateAvailable = true,
+            HasRollback = true,
+            RollbackVersion = "2.0.0-pre",
+        };
+        vm.RefreshFromHost();
+        Assert.True(vm.CanInstallOrUpdate);
+        Assert.True(vm.CanRollback);
+        Assert.Equal("2.0.0-pre", vm.RollbackVersionText);
+        Assert.Contains("update", vm.InstallerStatusText, StringComparison.OrdinalIgnoreCase);
+
+        vm.RollbackHelperCommand.Execute(null);
+
+        Assert.Equal(1, installer.RollbackCount);
+        Assert.Equal(2, masking.RefreshProxyPathCount);
+        Assert.Equal("Rolled back hidshim to 1.0.0.", status.Last.Message);
+        Assert.False(status.Last.IsError);
+        Assert.True(vm.CanInstallOrUpdate);
+        Assert.False(vm.CanRollback);
+    }
+
+    [Fact]
+    public void Installer_WithoutInstallerAndFailedInstall_ReportsErrors()
+    {
+        using var fixture = new HostFixture();
+        using var host = fixture.CreateHost();
+        var status = new StatusRecorder();
+        var vm = CreateViewModel(host, status);
+
+        Assert.False(vm.HasInstaller);
+        Assert.False(vm.CanInstallOrUpdate);
+        Assert.False(vm.CanRollback);
+        Assert.False(vm.InstallOrUpdateHelperCommand.CanExecute(null));
+        Assert.False(vm.RollbackHelperCommand.CanExecute(null));
+        Assert.Contains("unavailable", vm.InstallerStatusText, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Unavailable", vm.BundledVersionText);
+        Assert.Equal("None", vm.RollbackVersionText);
+
+        var masking = new StubMaskingService();
+        var installer = new StubInstaller
+        {
+            InstallResult = new HidShimInstallResult(false, "checksum mismatch"),
+        };
+        using var failingHost = CreateHostWithMasking(fixture, masking, installer);
+        var failingStatus = new StatusRecorder();
+        var failing = CreateViewModel(failingHost, failingStatus);
+
+        failing.InstallOrUpdateHelperCommand.Execute(null);
+
+        Assert.Equal(1, installer.InstallCount);
+        Assert.Equal("checksum mismatch", failingStatus.Last.Message);
+        Assert.True(failingStatus.Last.IsError);
+        Assert.Equal(0, masking.RefreshProxyPathCount);
+    }
+
+    [Fact]
+    public void RunningProcessSuggestions_AddRuleOnlyOnExplicitOneClickAndNeverAutoApply()
+    {
+        using var fixture = new HostFixture();
+        var masking = new StubMaskingService
+        {
+            ProcessSuggestions = new[]
+            {
+                new HidShimProcessCandidate(42, "game", "My Game", @"C:\Games\game.exe"),
+                new HidShimProcessCandidate(43, "game", "Duplicate Game"),
+                new HidShimProcessCandidate(44, "editor"),
+            },
+        };
+        using var host = CreateHostWithMasking(fixture, masking);
+        var status = new StatusRecorder();
+        var vm = CreateViewModel(host, status);
+
+        Assert.Equal(2, vm.SuggestedProcesses.Count);
+        Assert.True(vm.HasSuggestions);
+        Assert.Equal("2 running applications or games found.", vm.SuggestionsSummary);
+        Assert.Equal("game", vm.SuggestedProcesses[0].ProcessName);
+        Assert.Contains("My Game", vm.SuggestedProcesses[0].DisplayName, StringComparison.Ordinal);
+        Assert.Empty(masking.Rules);
+        Assert.Equal(0, masking.ApplyCount);
+
+        var suggestion = vm.SuggestedProcesses[0];
+        vm.AddSuggestedRuleCommand.Execute(suggestion);
+
+        var added = Assert.Single(vm.Rules);
+        Assert.Equal("game", added.ProcessName);
+        Assert.True(added.HideKeyboards);
+        Assert.True(added.HideMice);
+        Assert.Empty(masking.Rules);
+        Assert.Equal(0, masking.ApplyCount);
+        Assert.Single(vm.SuggestedProcesses);
+        Assert.Equal("editor", vm.SuggestedProcesses[0].ProcessName);
+        Assert.Contains("apply", status.Last.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(status.Last.IsError);
+
+        // Adding the same process again is refused with a status message, not a rule.
+        vm.AddSuggestedRuleCommand.Execute(suggestion);
+        Assert.Single(vm.Rules);
+        Assert.Contains("already", status.Last.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

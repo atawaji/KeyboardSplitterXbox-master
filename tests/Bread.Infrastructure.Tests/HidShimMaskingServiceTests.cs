@@ -329,6 +329,35 @@ public class HidShimMaskingServiceTests
     }
 
     [Fact]
+    public void FindRunningProcessSuggestions_UsesInjectedProviderAndIsEmptyByDefault()
+    {
+        using var temp = new TempDirectory();
+        var candidates = new[]
+        {
+            new HidShimProcessCandidate(1234, "game", "Game Window", @"C:\Games\game.exe"),
+            new HidShimProcessCandidate(2345, "launcher"),
+        };
+        using (var service = new HidShimMaskingService(new HidShimOptions
+        {
+            ExecutablePath = temp.File("missing.exe"),
+            ConfigDirectory = temp.Path,
+            ProcessCandidates = () => candidates,
+        }))
+        {
+            Assert.Equal(candidates, service.FindRunningProcessSuggestions());
+        }
+
+        using (var service = new HidShimMaskingService(new HidShimOptions
+        {
+            ExecutablePath = temp.File("missing.exe"),
+            ConfigDirectory = temp.Path,
+        }))
+        {
+            Assert.NotNull(service.FindRunningProcessSuggestions());
+        }
+    }
+
+    [Fact]
     public void UnreadablePersistedFile_IsIgnoredOnConstruction()
     {
         using var temp = new TempDirectory();

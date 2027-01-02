@@ -10,15 +10,18 @@ public class PresetDataTests
         Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
 
     [Fact]
-    public void Deserialize_LegacyFixture_ParsesAllElementKindsAndKeepsBuiltInDefaultFirst()
+    public void Deserialize_LegacyFixture_ParsesAllElementKindsAndPreservesSavedDefaults()
     {
         var data = PresetData.Deserialize(FixturePath("legacy_splitter_presets.xml"));
 
-        Assert.Equal(2, data.Presets.Count);
+        Assert.Equal(3, data.Presets.Count);
         Assert.Equal("default", data.Presets[0].Name);
-        Assert.Equal("MyGame", data.Presets[1].Name);
+        Assert.Equal("DEFAULT", data.Presets[1].Name);
+        Assert.Equal("MyGame", data.Presets[2].Name);
+        Assert.Contains(data.Presets[0].Buttons, x => x.Button == (uint)XboxButton.A && x.Key == InputKey.A);
+        Assert.Contains(data.Presets[1].Buttons, x => x.Button == (uint)XboxButton.A && x.Key == InputKey.B);
 
-        var myGame = data.Presets[1];
+        var myGame = data.Presets[2];
         Assert.Equal(2, myGame.Buttons.Count);
         Assert.Contains(myGame.Buttons, x => x.Button == (uint)XboxButton.Start && x.Key == InputKey.Escape);
         Assert.Contains(myGame.Buttons, x => x.Button == (uint)XboxButton.A && x.Key == InputKey.S);
@@ -45,14 +48,15 @@ public class PresetDataTests
         Assert.Contains(myGame.CustomFunctions, x => x.Function == (uint)XboxCustomFunction.Axis_X_Min && x.Key == InputKey.G);
         Assert.Contains(myGame.CustomFunctions, x => x.Function == (uint)XboxCustomFunction.Dpad_Up && x.Key == InputKey.T);
 
-        // Built-in protected presets from the file are replaced by the current built-in copies.
-        Assert.Equal(11, data.Presets[0].Buttons.Count);
-        Assert.Contains(data.Presets[0].Buttons, x => x.Button == (uint)XboxButton.Start && x.Key == InputKey.Escape);
-        Assert.DoesNotContain(data.Presets[0].Buttons, x => x.Key == InputKey.B);
+        // Saved default presets are ordinary editable presets and are never replaced or filtered.
+        Assert.NotSame(Preset.Default, data.Presets[0]);
+        Assert.False(data.Presets[0].IsImmutable);
+        data.Presets[0].Buttons.Add(new PresetButton((uint)XboxButton.Start, InputKey.G));
+        Assert.Single(data.Presets[0].Buttons, x => x.Button == (uint)XboxButton.Start && x.Key == InputKey.G);
     }
 
     [Fact]
-    public void Serialize_WritesUtf16WithXsiAndXsdNamespacesAndSkipsProtectedPresets()
+    public void Serialize_WritesUtf16WithXsiAndXsdNamespacesAndPersistsDefaultPreset()
     {
         using var temp = new TempDirectory();
         var path = temp.File("splitter_presets.xml");
@@ -67,7 +71,7 @@ public class PresetDataTests
         custom.CustomFunctions.Add(new PresetCustom((uint)XboxCustomFunction.Button_Guide, InputKey.G));
         data.Presets.Add(custom);
 
-        // The built-in default is first and must not be persisted.
+        // Every preset, including the editable default, is persisted.
         data.Serialize(path);
 
         var bytes = File.ReadAllBytes(path);
@@ -83,7 +87,7 @@ public class PresetDataTests
         Assert.Contains("<trigger id=\"65536\">E</trigger>", text);
         Assert.Contains("<dpad direction=\"1\">I</dpad>", text);
         Assert.Contains("<custom function=\"1024\">G</custom>", text);
-        Assert.DoesNotContain("name=\"default\"", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("name=\"default\"", text, StringComparison.OrdinalIgnoreCase);
 
         var reloaded = PresetData.Deserialize(path);
         Assert.Equal(2, reloaded.Presets.Count);
@@ -91,6 +95,7 @@ public class PresetDataTests
         Assert.Equal("MyGame", reloaded.Presets[1].Name);
         Assert.Equal(InputKey.Q, reloaded.Presets[1].Buttons[0].Key);
         Assert.Equal((uint)XboxCustomFunction.Button_Guide, reloaded.Presets[1].CustomFunctions[0].Function);
+        Assert.Equal(InputKey.G, reloaded.Presets[0].Buttons.Single(b => b.Button == (uint)XboxButton.Start).Key);
     }
 
     [Fact]
@@ -159,55 +164,62 @@ public class PresetDataTests
     }
 
     [Fact]
-    public void Constructor_ContainsOnlyBuiltInProtectedPresets()
+    public void Constructor_SeedsAnIndependentEditableDefaultPreset()
     {
         var data = new PresetData();
 
         Assert.Single(data.Presets);
-        Assert.Same(Preset.Default, data.Presets[0]);
+        Assert.NotSame(Preset.Default, data.Presets[0]);
+        Assert.False(data.Presets[0].IsImmutable);
+        Assert.Equal("default", data.Presets[0].Name);
+
+        var seeded = data.Presets[0];
+        seeded.Buttons[0].Key = InputKey.Q;
+        Assert.Equal(InputKey.G, Preset.Default.Buttons[0].Key);
+        Assert.True(Preset.Default.IsImmutable);
     }
 }
 
 public class PresetTests
 {
     [Fact]
-    public void DefaultPreset_MatchesLegacyBindings()
+    public void DefaultPreset_MatchesDefaultPspBindings()
     {
         var preset = Preset.Default;
 
         Assert.Equal("default", preset.Name);
         Assert.Equal(11, preset.Buttons.Count);
-        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.Start && x.Key == InputKey.Escape);
-        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.Back && x.Key == InputKey.Backspace);
-        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.LeftThumb && x.Key == InputKey.LeftShift);
-        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.RightThumb && x.Key == InputKey.RightShift);
-        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.LeftBumper && x.Key == InputKey.Z);
-        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.RightBumper && x.Key == InputKey.C);
-        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.Guide && x.Key == InputKey.LeftWindows);
-        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.A && x.Key == InputKey.S);
-        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.B && x.Key == InputKey.D);
+        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.Start && x.Key == InputKey.G);
+        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.Back && x.Key == InputKey.J);
+        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.LeftThumb && x.Key == InputKey.N);
+        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.RightThumb && x.Key == InputKey.M);
+        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.LeftBumper && x.Key == InputKey.Q);
+        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.RightBumper && x.Key == InputKey.E);
+        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.Guide && x.Key == InputKey.B);
+        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.A && x.Key == InputKey.Z);
+        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.B && x.Key == InputKey.X);
         Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.X && x.Key == InputKey.A);
-        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.Y && x.Key == InputKey.W);
+        Assert.Contains(preset.Buttons, x => x.Button == (uint)XboxButton.Y && x.Key == InputKey.S);
 
         Assert.Equal(2, preset.Triggers.Count);
-        Assert.Contains(preset.Triggers, x => x.Trigger == (uint)XboxTrigger.Left && x.Key == InputKey.Q);
-        Assert.Contains(preset.Triggers, x => x.Trigger == (uint)XboxTrigger.Right && x.Key == InputKey.E);
+        Assert.Contains(preset.Triggers, x => x.Trigger == (uint)XboxTrigger.Left && x.Key == InputKey.Tab);
+        Assert.Contains(preset.Triggers, x => x.Trigger == (uint)XboxTrigger.Right && x.Key == InputKey.R);
 
         Assert.Equal(8, preset.Axes.Count);
         Assert.Contains(preset.Axes, x => x.Axis == (uint)XboxAxis.X && x.Value == (short)XboxAxisPosition.Min && x.Key == InputKey.Left);
         Assert.Contains(preset.Axes, x => x.Axis == (uint)XboxAxis.X && x.Value == (short)XboxAxisPosition.Max && x.Key == InputKey.Right);
         Assert.Contains(preset.Axes, x => x.Axis == (uint)XboxAxis.Y && x.Value == (short)XboxAxisPosition.Min && x.Key == InputKey.Down);
         Assert.Contains(preset.Axes, x => x.Axis == (uint)XboxAxis.Y && x.Value == (short)XboxAxisPosition.Max && x.Key == InputKey.Up);
-        Assert.Contains(preset.Axes, x => x.Axis == (uint)XboxAxis.Rx && x.Value == (short)XboxAxisPosition.Min && x.Key == InputKey.Numpad4);
-        Assert.Contains(preset.Axes, x => x.Axis == (uint)XboxAxis.Rx && x.Value == (short)XboxAxisPosition.Max && x.Key == InputKey.Numpad6);
-        Assert.Contains(preset.Axes, x => x.Axis == (uint)XboxAxis.Ry && x.Value == (short)XboxAxisPosition.Min && x.Key == InputKey.Numpad2);
-        Assert.Contains(preset.Axes, x => x.Axis == (uint)XboxAxis.Ry && x.Value == (short)XboxAxisPosition.Max && x.Key == InputKey.Numpad8);
+        Assert.Contains(preset.Axes, x => x.Axis == (uint)XboxAxis.Rx && x.Value == (short)XboxAxisPosition.Min && x.Key == InputKey.C);
+        Assert.Contains(preset.Axes, x => x.Axis == (uint)XboxAxis.Rx && x.Value == (short)XboxAxisPosition.Max && x.Key == InputKey.RightAlt);
+        Assert.Contains(preset.Axes, x => x.Axis == (uint)XboxAxis.Ry && x.Value == (short)XboxAxisPosition.Min && x.Key == InputKey.V);
+        Assert.Contains(preset.Axes, x => x.Axis == (uint)XboxAxis.Ry && x.Value == (short)XboxAxisPosition.Max && x.Key == InputKey.F);
 
         Assert.Equal(4, preset.Dpads.Count);
-        Assert.Contains(preset.Dpads, x => x.Direction == (int)XboxDpadDirection.Up && x.Key == InputKey.I);
-        Assert.Contains(preset.Dpads, x => x.Direction == (int)XboxDpadDirection.Down && x.Key == InputKey.K);
-        Assert.Contains(preset.Dpads, x => x.Direction == (int)XboxDpadDirection.Left && x.Key == InputKey.J);
-        Assert.Contains(preset.Dpads, x => x.Direction == (int)XboxDpadDirection.Right && x.Key == InputKey.L);
+        Assert.Contains(preset.Dpads, x => x.Direction == (int)XboxDpadDirection.Up && x.Key == InputKey.Numpad8);
+        Assert.Contains(preset.Dpads, x => x.Direction == (int)XboxDpadDirection.Down && x.Key == InputKey.Numpad2);
+        Assert.Contains(preset.Dpads, x => x.Direction == (int)XboxDpadDirection.Left && x.Key == InputKey.Numpad4);
+        Assert.Contains(preset.Dpads, x => x.Direction == (int)XboxDpadDirection.Right && x.Key == InputKey.Numpad6);
 
         Assert.Single(preset.CustomFunctions);
         Assert.Equal((uint)XboxCustomFunction.Button_A, preset.CustomFunctions[0].Function);

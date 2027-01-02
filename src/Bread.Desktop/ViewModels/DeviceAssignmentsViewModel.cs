@@ -254,6 +254,63 @@ public sealed class ConfigurationSlotOptionViewModel : ObservableObject
     }
 }
 
+/// <summary>One ghost/offline or active duplicate device offered for cleanup.</summary>
+public sealed class DeviceCleanupEntryViewModel : ObservableObject
+{
+    private readonly DeviceAssignmentsViewModel _owner;
+    private bool _isConfirmed;
+
+    public DeviceCleanupEntryViewModel(
+        DeviceAssignmentsViewModel owner,
+        DeviceInventoryEntry entry,
+        bool requiresConfirmation)
+    {
+        _owner = owner ?? throw new ArgumentNullException(nameof(owner));
+        Entry = entry ?? throw new ArgumentNullException(nameof(entry));
+        RequiresConfirmation = requiresConfirmation;
+        _isConfirmed = !requiresConfirmation;
+        RemoveCommand = new RelayCommand(Remove, () => !RequiresConfirmation || IsConfirmed);
+    }
+
+    public DeviceInventoryEntry Entry { get; }
+
+    public string InstanceId => Entry.InstanceId;
+
+    public string DisplayName => string.IsNullOrWhiteSpace(Entry.DisplayName) ? Entry.InstanceId : Entry.DisplayName;
+
+    public string HardwareId => Entry.HardwareId;
+
+    public InputDeviceKind Kind => Entry.Kind;
+
+    public string KindText => Kind == InputDeviceKind.Keyboard ? "Keyboard" : "Mouse";
+
+    public string DisplayNameWithKind => $"{DisplayName} ({KindText})";
+
+    public string DetailText => $"{InstanceId} · {HardwareId}";
+
+    public bool RequiresConfirmation { get; }
+
+    public string ActionText => RequiresConfirmation ? "Remove active duplicate" : "Remove ghost";
+
+    public string ConfirmationText => $"I confirm removing active duplicate {DisplayName}";
+
+    public bool IsConfirmed
+    {
+        get => _isConfirmed;
+        set
+        {
+            if (SetProperty(ref _isConfirmed, value))
+            {
+                RemoveCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public RelayCommand RemoveCommand { get; }
+
+    private void Remove() => _owner.RemoveCleanupEntry(this);
+}
+
 /// <summary>
 /// Multi-device assignment page view model: per-slot device bindings with independent
 /// enable/disable and shared/exclusive state, device-layer profile selection, reusable device
@@ -276,6 +333,8 @@ public sealed class DeviceAssignmentsViewModel : ObservableObject, IDisposable
     private LayerProfileOption _selectedAddLayer = NoLayer;
     private string _newGroupName = string.Empty;
     private string _newConfigurationName = string.Empty;
+    private string? _deviceCleanupError;
+    private string? _lastDeviceBackupPath;
 
     public DeviceAssignmentsViewModel(
         BreadHost host,
@@ -293,6 +352,9 @@ public sealed class DeviceAssignmentsViewModel : ObservableObject, IDisposable
         SaveConfigurationCommand = new RelayCommand(SaveConfiguration, () => !string.IsNullOrWhiteSpace(NewConfigurationName));
         ApplyConfigurationCommand = new RelayCommand<DeviceConfigurationItemViewModel>(ApplyConfiguration);
         RemoveConfigurationCommand = new RelayCommand<DeviceConfigurationItemViewModel>(RemoveConfiguration);
+        RefreshDeviceCleanupCommand = new RelayCommand(
+            () => RefreshDeviceCleanup(reportErrors: true),
+            () => !_disposed && _host.DeviceCleanup is not null);
 
         _host.StateChanged += OnHostChanged;
         _host.DeviceAssignmentsChanged += OnHostChanged;
@@ -317,6 +379,14 @@ public sealed class DeviceAssignmentsViewModel : ObservableObject, IDisposable
     public ObservableCollection<DeviceConfigurationItemViewModel> Configurations { get; } = new();
 
     public ObservableCollection<ConfigurationSlotOptionViewModel> ConfigurationSlotOptions { get; } = new();
+
+    public ObservableCollection<DeviceCleanupEntryViewModel> GhostDevices { get; } = new();
+
+    public ObservableCollection<DeviceCleanupEntryViewModel> DuplicateDevices { get; } = new();
+
+    public ObservableCollection<DeviceCleanupEntryViewModel> ActiveDuplicates => DuplicateDevices;
+
+    public RelayCommand RefreshDeviceCleanupCommand { get; }
 
     public RelayCommand AddDeviceCommand { get; }
 
@@ -416,6 +486,36 @@ public sealed class DeviceAssignmentsViewModel : ObservableObject, IDisposable
 
     public bool HasKnownDevices => KnownDevices.Count > 0;
 
+    public bool HasDeviceCleanup => _host.DeviceCleanup is not null;
+
+    public bool HasGhostDevices => GhostDevices.Count > 0;
+
+    public bool HasDuplicateDevices => DuplicateDevices.Count > 0;
+
+    public bool HasCleanupCandidates => HasGhostDevices || HasDuplicateDevices;
+
+    public string? DeviceCleanupError => _deviceCleanupError;
+
+    public bool HasDeviceCleanupError => !string.IsNullOrWhiteSpace(_deviceCleanupError);
+
+    public string? LastDeviceBackupPath => _lastDeviceBackupPath;
+
+    public bool HasLastDeviceBackupPath => !string.IsNullOrWhiteSpace(_lastDeviceBackupPath);
+
+    public string GhostDevicesSummary => GhostDevices.Count switch
+    {
+        0 => "No ghost or offline devices detected.",
+        1 => "1 ghost/offline device detected.",
+        _ => $"{GhostDevices.Count} ghost/offline devices detected.",
+    };
+
+    public string DuplicateDevicesSummary => DuplicateDevices.Count switch
+    {
+        0 => "No active duplicate devices detected.",
+        1 => "1 active duplicate device detected.",
+        _ => $"{DuplicateDevices.Count} active duplicate devices detected.",
+    };
+
     /// <summary>Runs on the UI thread after host assignment or profile changes.</summary>
     public void RefreshFromHost()
     {
@@ -433,7 +533,65 @@ public sealed class DeviceAssignmentsViewModel : ObservableObject, IDisposable
         RefreshGroups(set);
         RefreshConfigurations(set);
         RefreshConfigurationSlotOptions();
+        RefreshDeviceCleanup(reportErrors: false);
         RaiseCommandStates();
+    }
+
+    /// <summary>Rescans the device inventory and refreshes ghost/duplicate cleanup lists.</summary>
+    public void RefreshDeviceCleanup() => RefreshDeviceCleanup(reportErrors: false);
+
+    internal void RemoveCleanupEntry(DeviceCleanupEntryViewModel entry)
+    {
+        if (_disposed || entry is null)
+        {
+            return;
+        }
+
+        var service = _host.DeviceCleanup;
+        if (service is null)
+        {
+            _setStatus("Device cleanup is not available in this configuration.", true);
+            return;
+        }
+
+        DeviceRemovalResult result;
+        try
+        {
+            result = entry.RequiresConfirmation
+                ? service.RemoveActiveDuplicate(entry.Entry, entry.IsConfirmed)
+                : service.RemoveGhost(entry.Entry);
+        }
+        catch (Exception exception)
+        {
+            result = DeviceRemovalResult.Fail($"Device removal failed: {exception.Message}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(result.BackupPath))
+        {
+            _lastDeviceBackupPath = result.BackupPath;
+        }
+
+        if (result.Success)
+        {
+            var message = string.IsNullOrWhiteSpace(result.Message)
+                ? $"{entry.DisplayName} removed."
+                : result.Message!;
+            if (!string.IsNullOrWhiteSpace(result.BackupPath)
+                && message.IndexOf(result.BackupPath!, StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                message = $"{message} Inventory backup: {result.BackupPath}";
+            }
+
+            _setStatus(message);
+        }
+        else
+        {
+            _setStatus(
+                result.Error ?? (result.Cancelled ? "Device removal was cancelled." : "Device removal failed."),
+                true);
+        }
+
+        RefreshDeviceCleanup(reportErrors: false);
     }
 
     internal void ReportMutation(DeviceAssignmentResult result, string successMessage)
@@ -746,6 +904,59 @@ public sealed class DeviceAssignmentsViewModel : ObservableObject, IDisposable
             .Select(configuration => new DeviceConfigurationItemViewModel(configuration.Clone()))
             .ToList());
         OnPropertyChanged(nameof(HasConfigurations));
+    }
+
+    private void RefreshDeviceCleanup(bool reportErrors)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        GhostDevices.Clear();
+        DuplicateDevices.Clear();
+        _deviceCleanupError = null;
+        var service = _host.DeviceCleanup;
+        if (service is not null)
+        {
+            try
+            {
+                var snapshot = service.Scan();
+                foreach (var entry in snapshot.GhostDevices
+                             .OrderBy(item => item.DisplayName, StringComparer.OrdinalIgnoreCase)
+                             .ThenBy(item => item.InstanceId, StringComparer.OrdinalIgnoreCase))
+                {
+                    GhostDevices.Add(new DeviceCleanupEntryViewModel(this, entry, requiresConfirmation: false));
+                }
+
+                foreach (var entry in snapshot.ActiveDuplicates
+                             .OrderBy(item => item.DisplayName, StringComparer.OrdinalIgnoreCase)
+                             .ThenBy(item => item.InstanceId, StringComparer.OrdinalIgnoreCase))
+                {
+                    DuplicateDevices.Add(new DeviceCleanupEntryViewModel(this, entry, requiresConfirmation: true));
+                }
+            }
+            catch (Exception exception)
+            {
+                _deviceCleanupError = exception.Message;
+                if (reportErrors)
+                {
+                    _setStatus($"Scanning devices for cleanup failed: {exception.Message}", true);
+                }
+            }
+        }
+
+        OnPropertyChanged(nameof(HasDeviceCleanup));
+        OnPropertyChanged(nameof(HasGhostDevices));
+        OnPropertyChanged(nameof(HasDuplicateDevices));
+        OnPropertyChanged(nameof(HasCleanupCandidates));
+        OnPropertyChanged(nameof(DeviceCleanupError));
+        OnPropertyChanged(nameof(HasDeviceCleanupError));
+        OnPropertyChanged(nameof(LastDeviceBackupPath));
+        OnPropertyChanged(nameof(HasLastDeviceBackupPath));
+        OnPropertyChanged(nameof(GhostDevicesSummary));
+        OnPropertyChanged(nameof(DuplicateDevicesSummary));
+        RefreshDeviceCleanupCommand.RaiseCanExecuteChanged();
     }
 
     private void RefreshConfigurationSlotOptions()

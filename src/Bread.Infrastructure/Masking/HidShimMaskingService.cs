@@ -20,16 +20,31 @@ using Microsoft.Extensions.Logging;
 /// <see cref="IsAvailable"/> as <see langword="false"/>; applying throws
 /// <see cref="HidMaskingUnavailableException"/>.</para>
 /// </remarks>
-public sealed class HidShimMaskingService : IHidMaskingService
+public sealed class HidShimMaskingService : IHidMaskingService, IHidShimInstaller
 {
     private const string ProxyExecutableName = "hidshim.exe";
     private const string ProxyEnvironmentVariable = "HIDSHIM_PATH";
     private const string RulesFileName = "rules.json";
 
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
+    private static readonly HashSet<string> NonCandidateProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer",
+        "svchost",
+        "dllhost",
+        "ApplicationFrameHost",
+        "ShellExperienceHost",
+        "StartMenuExperienceHost",
+        "SearchHost",
+        "TextInputHost",
+        "SystemSettings",
+        "Taskmgr",
+        "Bread",
+    };
 
     private readonly object _sync = new();
     private readonly HidShimOptions _options;
+    private readonly HidShimInstaller _installer;
     private readonly ILogger<HidShimMaskingService>? _logger;
     private readonly List<HidMaskingRule> _rules = new();
     private bool _disposed;
@@ -38,6 +53,7 @@ public sealed class HidShimMaskingService : IHidMaskingService
     {
         _options = options ?? new HidShimOptions();
         _logger = logger;
+        _installer = new HidShimInstaller(_options);
         ProxyPath = ResolveProxyPath(_options.ExecutablePath);
         ConfigPath = Path.Combine(ResolveConfigDirectory(_options.ConfigDirectory), RulesFileName);
         LoadPersistedRules();
@@ -47,9 +63,117 @@ public sealed class HidShimMaskingService : IHidMaskingService
 
     public bool IsAvailable => ProxyPath is not null;
 
-    public string? ProxyPath { get; }
+    public string? ProxyPath { get; private set; }
 
     public string ConfigPath { get; }
+
+    public string InstallDirectory => _installer.InstallDirectory;
+
+    public string RollbackDirectory => _installer.RollbackDirectory;
+
+    public string BundledArtifactsDirectory => _installer.BundledArtifactsDirectory;
+
+    public HidShimInstallationStatus Inspect() => _installer.Inspect();
+
+    public HidShimInstallResult InstallOrUpdate()
+    {
+        ThrowIfDisposed();
+        var result = _installer.InstallOrUpdate();
+        RefreshProxyPath();
+        return result;
+    }
+
+    public HidShimInstallResult Rollback()
+    {
+        ThrowIfDisposed();
+        var result = _installer.Rollback();
+        RefreshProxyPath();
+        return result;
+    }
+
+    public void RefreshProxyPath()
+    {
+        ProxyPath = ResolveProxyPath(_options.ExecutablePath);
+    }
+
+    public IReadOnlyList<HidShimProcessCandidate> FindRunningProcessSuggestions()
+    {
+        if (_options.ProcessCandidates is not null)
+        {
+            return _options.ProcessCandidates()
+                .Where(candidate => !string.IsNullOrWhiteSpace(candidate.ProcessName))
+                .ToArray();
+        }
+
+        var suggestions = new List<HidShimProcessCandidate>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Process[] processes;
+        try
+        {
+            processes = Process.GetProcesses();
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogWarning(exception, "Unable to enumerate running processes for masking suggestions");
+            return suggestions;
+        }
+
+        var currentId = Environment.ProcessId;
+        foreach (var process in processes)
+        {
+            using (process)
+            {
+                try
+                {
+                    if (process.Id <= 4 || process.Id == currentId)
+                    {
+                        continue;
+                    }
+
+                    var processName = Core.Profiles.GameProfile.NormalizeProcessName(process.ProcessName);
+                    if (string.IsNullOrWhiteSpace(processName) || NonCandidateProcesses.Contains(processName))
+                    {
+                        continue;
+                    }
+
+                    var title = process.MainWindowTitle;
+                    if (process.MainWindowHandle == IntPtr.Zero && string.IsNullOrWhiteSpace(title))
+                    {
+                        continue;
+                    }
+
+                    if (!seen.Add(processName))
+                    {
+                        continue;
+                    }
+
+                    string? executablePath = null;
+                    try
+                    {
+                        executablePath = process.MainModule?.FileName;
+                    }
+                    catch (Exception)
+                    {
+                        // Protected processes do not expose their module path.
+                    }
+
+                    suggestions.Add(new HidShimProcessCandidate(
+                        process.Id,
+                        processName,
+                        string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
+                        executablePath));
+                }
+                catch (Exception)
+                {
+                    // The process exited or is protected between enumeration and inspection.
+                }
+            }
+        }
+
+        return suggestions
+            .OrderBy(candidate => candidate.ProcessName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
 
     public IReadOnlyList<HidMaskingRule> Rules
     {
@@ -434,7 +558,12 @@ public sealed class HidShimMaskingService : IHidMaskingService
             }
         }
 
-        foreach (var directory in new[] { AppContext.BaseDirectory, Environment.CurrentDirectory })
+        foreach (var directory in new[]
+                 {
+                     AppContext.BaseDirectory,
+                     Environment.CurrentDirectory,
+                     HidShimInstaller.DefaultInstallDirectory,
+                 })
         {
             var candidate = Path.Combine(directory, ProxyExecutableName);
             if (File.Exists(candidate))

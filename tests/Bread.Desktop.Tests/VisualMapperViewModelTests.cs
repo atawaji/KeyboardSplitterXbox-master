@@ -437,6 +437,45 @@ public class VisualMapperViewModelTests
     }
 
     [Fact]
+    public void LiveSnapshots_StickVectorUsesAxisReadingsAndClearsOnFallback()
+    {
+        using var context = new TestContext();
+        var vm = context.Vm;
+        var store = context.Store;
+        var leftStick = vm.ControlStates.Single(state => state.ControlId == "left_stick");
+        var rightStick = vm.ControlStates.Single(state => state.ControlId == "right_stick");
+
+        store.ApplyGamepadSnapshot(
+            "controller",
+            new[]
+            {
+                new GamepadInputReading(
+                    new PhysicalInputId("controller", InputKind.Axis, 103, "Pad.LeftStick"),
+                    true,
+                    0.5),
+                new GamepadInputReading(
+                    new PhysicalInputId("controller", InputKind.Axis, 104, "Pad.LeftStickX"),
+                    false,
+                    0.6),
+                new GamepadInputReading(
+                    new PhysicalInputId("controller", InputKind.Axis, 105, "Pad.LeftStickY"),
+                    false,
+                    -0.8),
+            });
+
+        Assert.Equal(0.5, leftStick.AnalogValue, 3);
+        Assert.Equal(0.6, leftStick.AnalogX, 3);
+        Assert.Equal(-0.8, leftStick.AnalogY, 3);
+        Assert.Equal(0.0, rightStick.AnalogX, 3);
+        Assert.Equal(0.0, rightStick.AnalogY, 3);
+
+        // Clearing the snapshot resets the stick vector.
+        store.ClearDevice("controller");
+        Assert.Equal(0.0, leftStick.AnalogX, 3);
+        Assert.Equal(0.0, leftStick.AnalogY, 3);
+    }
+
+    [Fact]
     public void SaveProfile_PersistsMappingsAndLayoutsThroughHost()
     {
         using var context = new TestContext();

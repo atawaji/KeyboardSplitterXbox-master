@@ -25,7 +25,7 @@ public class PresetsPhase5ATests
         vm.SelectedPreset!.Reset();
 
         // Force a selection refresh so diagnostics reflect the direct model edit.
-        vm.SelectedPresetItem = vm.PresetItems.Single(item => item.IsProtected);
+        vm.SelectedPresetItem = vm.PresetItems.Single(item => item.Model.Name == "default");
         vm.SelectedPresetItem = customItem;
 
         Assert.False(vm.HasValidationErrors);
@@ -109,7 +109,7 @@ public class PresetsPhase5ATests
         var vm = CreateViewModel(host, status);
         var expectedDefaultPath = Path.Combine(
             Path.GetDirectoryName(Path.GetFullPath(host.PresetManager.PresetsFilePath))!,
-            "preset-export.json");
+            "preset-export.breadctrl");
         Assert.Equal(expectedDefaultPath, vm.ExchangePath);
 
         vm.NewPresetName = "source";
@@ -148,7 +148,7 @@ public class PresetsPhase5ATests
         Assert.Equal(InputKey.J, Assert.Single(imported.Buttons).Key);
         Assert.Equal((uint)XboxButton.Y, imported.Buttons[0].Button);
         Assert.StartsWith("Imported 1 preset(s) from ", status.Last.Message, StringComparison.Ordinal);
-        Assert.Contains("as custom presets.", status.Last.Message, StringComparison.Ordinal);
+        Assert.Contains("(json).", status.Last.Message, StringComparison.Ordinal);
         Assert.False(status.Last.IsError);
 
         vm.ImportPresetJsonCommand.Execute(null);
@@ -174,7 +174,7 @@ public class PresetsPhase5ATests
         vm.ImportPresetJsonCommand.Execute(null);
 
         Assert.True(status.Last.IsError);
-        Assert.Contains("Importing preset JSON failed", status.Last.Message, StringComparison.Ordinal);
+        Assert.Contains("Importing preset failed", status.Last.Message, StringComparison.Ordinal);
         Assert.Equal(initialCount, vm.PresetItems.Count);
 
         File.WriteAllText(

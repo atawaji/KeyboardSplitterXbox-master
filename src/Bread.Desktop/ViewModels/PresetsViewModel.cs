@@ -28,7 +28,7 @@ public sealed class PresetItemViewModel : ObservableObject
 
     public bool IsProtected => _owner.IsProtected(Model);
 
-    public string BadgeText => IsProtected ? "Built-in" : "Custom";
+    public string BadgeText => "Editable";
 
     public string DisplayName => string.IsNullOrWhiteSpace(Model.Name) ? "(unnamed preset)" : Model.Name;
 
@@ -37,13 +37,6 @@ public sealed class PresetItemViewModel : ObservableObject
         get => Model.Name;
         set
         {
-            if (IsProtected)
-            {
-                // Built-in presets are read-only; bounce the editor back to the stored name.
-                OnPropertyChanged();
-                return;
-            }
-
             var next = (value ?? string.Empty).Trim();
             if (next.Length == 0)
             {
@@ -110,7 +103,7 @@ public sealed class PresetButtonBindingViewModel
 
     public string Description => $"{ButtonName}  \u2190  {KeyName}  ({Model.Key})";
 
-    /// <summary>Removes this row from the selected custom preset; null for built-in presets.</summary>
+    /// <summary>Removes this row from the selected preset.</summary>
     public RelayCommand? RemoveCommand { get; }
 
     public bool CanRemove => RemoveCommand is not null;
@@ -118,8 +111,7 @@ public sealed class PresetButtonBindingViewModel
 
 /// <summary>
 /// One mapping in a category other than single-key button bindings (triggers, axes, D-pad,
-/// custom functions, chords, toggles and macros). Custom presets can remove these rows;
-/// built-in presets render them read-only.
+/// custom functions, chords, toggles and macros). Every loaded preset can remove these rows.
 /// </summary>
 public sealed class PresetOtherBindingViewModel
 {
@@ -140,7 +132,7 @@ public sealed class PresetOtherBindingViewModel
 
     public string Description { get; }
 
-    /// <summary>Removes this row from the selected custom preset; null for built-in presets.</summary>
+    /// <summary>Removes this row from the selected preset.</summary>
     public RelayCommand? RemoveCommand { get; }
 
     public bool CanRemove => RemoveCommand is not null;
@@ -163,6 +155,9 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
     private string _newPresetName = string.Empty;
     private XboxButton _newButton = XboxButton.A;
     private InputKey _newKey = InputKey.Space;
+    private XboxDpadDirection _newDpadDirection = XboxDpadDirection.Up;
+    private XboxAxis _newStickAxis = XboxAxis.X;
+    private XboxAxisPosition _newAxisDirection = XboxAxisPosition.Max;
     private string? _presetClipboardJson;
     private string _exchangePath;
     private bool _hasUnsavedChanges;
@@ -190,7 +185,7 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
         _host.InputManager.InputActivity += OnInputActivity;
         _exchangePath = Path.Combine(
             Path.GetDirectoryName(Path.GetFullPath(host.PresetManager.PresetsFilePath)) ?? string.Empty,
-            "preset-export.json");
+            "preset-export.breadctrl");
 
         AddPresetCommand = new RelayCommand(AddPreset, () => !string.IsNullOrWhiteSpace(NewPresetName));
         DuplicatePresetCommand = new RelayCommand(DuplicatePreset, () => SelectedPresetItem is not null);
@@ -199,6 +194,8 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
         RemoveButtonBindingCommand = new RelayCommand<PresetButtonBindingViewModel>(
             RemoveButtonBinding,
             binding => binding is not null && CanEditSelectedPreset);
+        AddDpadBindingCommand = new RelayCommand(AddDpadBinding, () => CanAddDpadBinding);
+        AddAxisBindingCommand = new RelayCommand(AddAxisBinding, () => CanAddAxisBinding);
         ToggleKeyCaptureCommand = new RelayCommand(ToggleKeyCapture, () => CanEditSelectedPreset);
         SavePresetsCommand = new RelayCommand(SavePresets);
         ReloadPresetsCommand = new RelayCommand(ReloadPresets);
@@ -259,6 +256,28 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<InputKey> InputKeys { get; } = Enum.GetValues<InputKey>();
 
+    public IReadOnlyList<XboxDpadDirection> DpadDirections { get; } =
+    [
+        XboxDpadDirection.Up,
+        XboxDpadDirection.Down,
+        XboxDpadDirection.Left,
+        XboxDpadDirection.Right,
+    ];
+
+    public IReadOnlyList<XboxAxis> StickAxes { get; } =
+    [
+        XboxAxis.X,
+        XboxAxis.Y,
+        XboxAxis.Rx,
+        XboxAxis.Ry,
+    ];
+
+    public IReadOnlyList<XboxAxisPosition> AxisDirections { get; } =
+    [
+        XboxAxisPosition.Min,
+        XboxAxisPosition.Max,
+    ];
+
     public string PresetsFilePath => _host.PresetManager.PresetsFilePath;
 
     public RelayCommand AddPresetCommand { get; }
@@ -270,6 +289,12 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
     public RelayCommand AddButtonBindingCommand { get; }
 
     public RelayCommand<PresetButtonBindingViewModel> RemoveButtonBindingCommand { get; }
+
+    /// <summary>Adds a D-pad directional binding using the selected direction and key.</summary>
+    public RelayCommand AddDpadBindingCommand { get; }
+
+    /// <summary>Adds a stick axis directional binding using the selected axis, direction and key.</summary>
+    public RelayCommand AddAxisBindingCommand { get; }
 
     /// <summary>Turns physical key/mouse capture on or off for the Add binding key picker.</summary>
     public RelayCommand ToggleKeyCaptureCommand { get; }
@@ -477,16 +502,22 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
 
     public bool HasSelectedPreset => _selectedItem is not null;
 
-    public bool CanEditSelectedPreset => _selectedItem is not null && !_selectedItem.IsProtected;
+    public bool CanEditSelectedPreset => _selectedItem is not null;
 
     public bool CanAddButtonBinding => CanEditSelectedPreset && NewKey != InputKey.None;
+
+    public bool CanAddDpadBinding =>
+        CanEditSelectedPreset && NewKey != InputKey.None && NewDpadDirection != XboxDpadDirection.Off;
+
+    public bool CanAddAxisBinding =>
+        CanEditSelectedPreset && NewKey != InputKey.None && Enum.IsDefined(_newStickAxis) && Enum.IsDefined(_newAxisDirection);
 
     public SocdMode SelectedPresetSocd
     {
         get => _selectedItem?.Model.SocdMode ?? SocdMode.None;
         set
         {
-            if (_selectedItem is null || _selectedItem.IsProtected)
+            if (_selectedItem is null)
             {
                 OnPropertyChanged();
                 return;
@@ -537,7 +568,50 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _newKey, value))
             {
                 OnPropertyChanged(nameof(CanAddButtonBinding));
+                OnPropertyChanged(nameof(CanAddDpadBinding));
+                OnPropertyChanged(nameof(CanAddAxisBinding));
                 AddButtonBindingCommand.RaiseCanExecuteChanged();
+                AddDpadBindingCommand.RaiseCanExecuteChanged();
+                AddAxisBindingCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public XboxDpadDirection NewDpadDirection
+    {
+        get => _newDpadDirection;
+        set
+        {
+            if (SetProperty(ref _newDpadDirection, value))
+            {
+                OnPropertyChanged(nameof(CanAddDpadBinding));
+                AddDpadBindingCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public XboxAxis NewStickAxis
+    {
+        get => _newStickAxis;
+        set
+        {
+            if (SetProperty(ref _newStickAxis, value))
+            {
+                OnPropertyChanged(nameof(CanAddAxisBinding));
+                AddAxisBindingCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public XboxAxisPosition NewAxisDirection
+    {
+        get => _newAxisDirection;
+        set
+        {
+            if (SetProperty(ref _newAxisDirection, value))
+            {
+                OnPropertyChanged(nameof(CanAddAxisBinding));
+                AddAxisBindingCommand.RaiseCanExecuteChanged();
             }
         }
     }
@@ -642,7 +716,7 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
 
         if (!CanEditSelectedPreset)
         {
-            _setStatus("Select a custom preset before capturing a key.", true);
+            _setStatus("Select a preset before capturing a key.", true);
             return;
         }
 
@@ -979,7 +1053,12 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasOtherBindings));
         OnPropertyChanged(nameof(SelectedPresetSocd));
         OnPropertyChanged(nameof(CanAddButtonBinding));
+        OnPropertyChanged(nameof(CanAddDpadBinding));
+        OnPropertyChanged(nameof(CanAddAxisBinding));
         OnPropertyChanged(nameof(TargetSummary));
+        AddButtonBindingCommand.RaiseCanExecuteChanged();
+        AddDpadBindingCommand.RaiseCanExecuteChanged();
+        AddAxisBindingCommand.RaiseCanExecuteChanged();
         RefreshDiagnostics();
     }
 
@@ -1007,30 +1086,23 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
                 ValidationWarnings.Add(warning);
             }
 
-            if (_selectedItem?.IsProtected == true)
+            var comparison = _host.PresetManager.CompareWithSaved(preset);
+            if (comparison is null)
             {
-                changeSummary = "Built-in preset (read-only).";
+                changeSummary = "Not saved to the presets file yet.";
+            }
+            else if (comparison.HasChanges)
+            {
+                foreach (var difference in comparison.Differences)
+                {
+                    ChangeDetails.Add(difference);
+                }
+
+                changeSummary = $"{comparison.Differences.Count} unsaved change(s) relative to the saved file.";
             }
             else
             {
-                var comparison = _host.PresetManager.CompareWithSaved(preset);
-                if (comparison is null)
-                {
-                    changeSummary = "Not saved to the presets file yet.";
-                }
-                else if (comparison.HasChanges)
-                {
-                    foreach (var difference in comparison.Differences)
-                    {
-                        ChangeDetails.Add(difference);
-                    }
-
-                    changeSummary = $"{comparison.Differences.Count} unsaved change(s) relative to the saved file.";
-                }
-                else
-                {
-                    changeSummary = "Matches the saved presets file.";
-                }
+                changeSummary = "Matches the saved presets file.";
             }
         }
 
@@ -1110,7 +1182,7 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
         {
             if (!_host.PresetManager.DeletePreset(item.Model))
             {
-                _setStatus("Built-in presets cannot be deleted.", true);
+                _setStatus($"Preset '{item.Model.Name}' could not be deleted.", true);
                 return;
             }
 
@@ -1145,6 +1217,54 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
         catch (Exception exception)
         {
             _setStatus($"Adding the button binding failed: {exception.Message}", true);
+        }
+    }
+
+    private void AddDpadBinding()
+    {
+        if (SelectedPresetItem is not { } item || !CanAddDpadBinding)
+        {
+            return;
+        }
+
+        try
+        {
+            var binding = new PresetDpad((int)NewDpadDirection, NewKey);
+            item.Model.Dpads.Add(binding);
+            StopKeyCapture();
+            item.Refresh();
+            RefreshDetails();
+            MarkDirty();
+            _setStatus(
+                $"Bound D-pad {PresetFormatting.FormatDpad(binding.Direction)} to {PresetFormatting.FormatKey(binding.Key)} in '{item.Model.Name}'.");
+        }
+        catch (Exception exception)
+        {
+            _setStatus($"Adding the D-pad binding failed: {exception.Message}", true);
+        }
+    }
+
+    private void AddAxisBinding()
+    {
+        if (SelectedPresetItem is not { } item || !CanAddAxisBinding)
+        {
+            return;
+        }
+
+        try
+        {
+            var binding = new PresetAxis((uint)NewStickAxis, (short)NewAxisDirection, NewKey);
+            item.Model.Axes.Add(binding);
+            StopKeyCapture();
+            item.Refresh();
+            RefreshDetails();
+            MarkDirty();
+            _setStatus(
+                $"Bound stick axis {PresetFormatting.FormatAxis(binding.Axis, binding.Value)} to {PresetFormatting.FormatKey(binding.Key)} in '{item.Model.Name}'.");
+        }
+        catch (Exception exception)
+        {
+            _setStatus($"Adding the stick axis binding failed: {exception.Message}", true);
         }
     }
 
@@ -1230,12 +1350,12 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
 
         try
         {
-            var json = PresetExchange.ExportFile(preset, path);
-            _setStatus($"Exported preset '{preset.Name}' to {path} ({json.Length} chars).");
+            PresetExchange.ExportFile(preset, path);
+            _setStatus($"Exported preset '{preset.Name}' to {path}.");
         }
         catch (Exception exception)
         {
-            _setStatus($"Exporting preset JSON failed: {exception.Message}", true);
+            _setStatus($"Exporting preset failed: {exception.Message}", true);
         }
     }
 
@@ -1269,8 +1389,7 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
                 }
 
                 var baseName = string.IsNullOrWhiteSpace(preset.Name) ? "Imported preset" : preset.Name.Trim();
-                if (_host.PresetManager.FindPreset(baseName) is not null
-                    || _host.PresetManager.IsProtectedPreset(baseName))
+                if (_host.PresetManager.FindPreset(baseName) is not null)
                 {
                     baseName = MakeUniqueName($"{baseName} copy");
                 }
@@ -1297,11 +1416,11 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(SelectedPresetSocd));
             Circular.RefreshFromModel();
             var suffix = rejected.Count > 0 ? $" Skipped {rejected.Count} invalid preset(s): {string.Join(" | ", rejected)}" : string.Empty;
-            _setStatus($"Imported {accepted.Count} preset(s) from {path} as custom presets.{suffix}", rejected.Count > 0);
+            _setStatus($"Imported {accepted.Count} preset(s) from {path} ({imported.Format}).{suffix}", rejected.Count > 0);
         }
         catch (Exception exception)
         {
-            _setStatus($"Importing preset JSON failed: {exception.Message}", true);
+            _setStatus($"Importing preset failed: {exception.Message}", true);
         }
     }
 
@@ -1326,7 +1445,7 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
                 RefreshFromHost();
                 NotifyPresetsChanged();
                 _setStatus(
-                    _host.LastPresetError ?? "The presets file could not be read; built-in presets were restored.",
+                    _host.LastPresetError ?? "The presets file could not be read; the default preset was restored.",
                     true);
             }
         }
@@ -1399,7 +1518,7 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (SelectedPresetItem is { } item && !item.IsProtected)
+        if (SelectedPresetItem is { } item)
         {
             if (_hasUnsavedChanges
                 && !_confirmDiscard($"Discard unsaved changes to preset '{item.Model.Name}' before pasting bindings?"))
@@ -1437,7 +1556,7 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
             RefreshFromHost(clipboard);
             NotifyPresetsChanged();
             MarkDirty();
-            _setStatus($"Pasted preset '{clipboard.Name}' as a new custom preset.");
+            _setStatus($"Pasted preset '{clipboard.Name}' as a new preset.");
         }
         catch (Exception exception)
         {
@@ -1500,9 +1619,9 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
 
     private void CopyProfileToPreset()
     {
-        if (SelectedPresetItem is not { } item || item.IsProtected)
+        if (SelectedPresetItem is not { } item)
         {
-            _setStatus("Select a custom preset before copying profile bindings.", true);
+            _setStatus("Select a preset before copying profile bindings.", true);
             return;
         }
 
@@ -1567,6 +1686,8 @@ public sealed class PresetsViewModel : ObservableObject, IDisposable
         DuplicatePresetCommand.RaiseCanExecuteChanged();
         DeletePresetCommand.RaiseCanExecuteChanged();
         AddButtonBindingCommand.RaiseCanExecuteChanged();
+        AddDpadBindingCommand.RaiseCanExecuteChanged();
+        AddAxisBindingCommand.RaiseCanExecuteChanged();
         RemoveButtonBindingCommand.RaiseCanExecuteChanged();
         ToggleKeyCaptureCommand?.RaiseCanExecuteChanged();
         AssignPresetToSlotCommand?.RaiseCanExecuteChanged();

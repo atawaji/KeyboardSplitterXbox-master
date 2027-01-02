@@ -17,7 +17,7 @@
         <StackPanel Classes="PageHeader">
             <TextBlock Classes="PageTitleText" Text="Presets" />
             <TextBlock Classes="PageSubtitleText"
-                          Text="Built-in presets are read-only. Saving writes the legacy UTF-16 XML file so the original Keyboard Splitter can still read it; circular motion and full-rotation bindings are stored in that same preset file." />
+                          Text="Every preset, including the default preset, is editable. Saving writes Bread's fast .breadctrl preset library atomically; legacy XML libraries are still read and migrated." />
         </StackPanel>
 
         <!-- Editing target: always shows the controller slot, its assigned preset and mapping
@@ -162,7 +162,7 @@
                                     </Grid.ColumnDefinitions>
                                     <Button Content="Save presets"
                                                Command="{Binding Presets.SavePresetsCommand}"
-                                               ToolTip.Tip="Write presets to the UTF-16 XML file compatible with legacy Keyboard Splitter." Classes="Secondary"/>
+                                               ToolTip.Tip="Write presets to the fast .breadctrl library (legacy XML paths still write UTF-16 XML)." Classes="Secondary"/>
                                     <Button Grid.Column="2"
                                                Content="Reload"
                                                Command="{Binding Presets.ReloadPresetsCommand}"
@@ -172,7 +172,7 @@
                                            Command="{Binding Presets.ResetPresetCommand}"
                                            HorizontalAlignment="Stretch"
                                            Margin="0,8,0,0"
-                                           ToolTip.Tip="Revert the selected custom preset to the copy stored in the presets file." Classes="Secondary"/>
+                                           ToolTip.Tip="Revert the selected preset to the copy stored in the presets file." Classes="Secondary"/>
                                 <TextBlock Margin="0,8,0,0"
                                               Classes="CaptionText"
                                               TextWrapping="NoWrap"
@@ -184,19 +184,19 @@
 
                                 <TextBlock Classes="FieldLabel"
                                               Margin="0,16,0,4"
-                                              Text="JSON import / export" />
+                                              Text="Import / export" />
                                 <TextBox Text="{Binding Presets.ExchangePath, UpdateSourceTrigger=PropertyChanged}"
-                                         ToolTip.Tip="File path used for exporting or importing preset JSON." />
-                                <Button Content="Export selected JSON"
+                                         ToolTip.Tip="File path used for exporting or importing presets. .breadctrl writes the fast native format; .json writes JSON; .xml writes legacy XML." />
+                                <Button Content="Export selected preset"
                                            Command="{Binding Presets.ExportPresetJsonCommand}"
                                            HorizontalAlignment="Stretch"
                                            Margin="0,8,0,0"
-                                           ToolTip.Tip="Export the selected preset as versioned JSON." Classes="Secondary"/>
-                                <Button Content="Import JSON / XML"
+                                           ToolTip.Tip="Export the selected preset as .breadctrl (native), .json or legacy .xml by file extension." Classes="Secondary"/>
+                                <Button Content="Import presets"
                                            Command="{Binding Presets.ImportPresetJsonCommand}"
                                            HorizontalAlignment="Stretch"
                                            Margin="0,8,0,0"
-                                           ToolTip.Tip="Import presets from versioned JSON or legacy UTF-16 XML as custom presets." Classes="Secondary"/>
+                                           ToolTip.Tip="Import presets from .breadctrl, JSON or legacy UTF-16 XML." Classes="Secondary"/>
                                 <TextBlock Margin="0,8,0,0"
                                               Classes="CaptionText"
                                               Text="{Binding Presets.ChangeSummary}" />
@@ -214,7 +214,7 @@
                                            Command="{Binding Presets.PastePresetBindingsCommand}"
                                            HorizontalAlignment="Stretch"
                                            Margin="0,8,0,0"
-                                           ToolTip.Tip="Paste the copied bindings into a custom preset, or create a new custom preset from them." Classes="Secondary"/>
+                                           ToolTip.Tip="Paste the copied bindings into the selected preset, or create a new preset from them." Classes="Secondary"/>
                                 <Button Content="Preset → profile"
                                            Command="{Binding Presets.CopyPresetToProfileCommand}"
                                            HorizontalAlignment="Stretch"
@@ -224,7 +224,7 @@
                                            Command="{Binding Presets.CopyProfileToPresetCommand}"
                                            HorizontalAlignment="Stretch"
                                            Margin="0,8,0,0"
-                                           ToolTip.Tip="Copy the selected mapping profile's bindings into the selected custom preset." Classes="Secondary"/>
+                                           ToolTip.Tip="Copy the selected mapping profile's bindings into the selected preset." Classes="Secondary"/>
                             </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
@@ -262,7 +262,7 @@
                                               FontSize="12"
                                               FontWeight="SemiBold"
                                               Foreground="{DynamicResource SystemFillColorCautionBrush}"
-                                              Text="Built-in presets cannot be modified."
+                                              Text="Select a preset to edit."
                                               IsVisible="{Binding Presets.CanEditSelectedPreset, Converter={StaticResource InverseBool}}" />
                             </StackPanel>
                         </Grid>
@@ -396,7 +396,7 @@
                                                                    Command="{Binding RemoveCommand}"
                                                                    IsVisible="{Binding CanRemove}"
                                                                    Margin="8,0,0,0"
-                                                                   ToolTip.Tip="Remove this button binding from the selected custom preset." Classes="Secondary"/>
+                                                                   ToolTip.Tip="Remove this button binding from the selected preset." Classes="Secondary"/>
                                                     </Grid>
                                                 </DataTemplate>
                                             </ListBox.ItemTemplate>
@@ -446,6 +446,69 @@
                                                    Margin="0,12,0,0"
                                                    ToolTip.Tip="Map the selected controller button to the selected key." Classes="Primary"/>
                                     </StackPanel>
+
+                                    <StackPanel Margin="0,20,0,0">
+                                        <TextBlock FontWeight="SemiBold" Text="Directional bindings" />
+                                        <TextBlock Margin="0,4,0,8"
+                                                      Classes="CaptionText"
+                                                      Text="Map keys to D-pad directions or left/right stick axis directions. The key picker above is shared by all binding types." />
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <ComboBox Grid.Column="0"
+                                                      ItemsSource="{Binding Presets.DpadDirections}"
+                                                      SelectedItem="{Binding Presets.NewDpadDirection}"
+                                                      IsEnabled="{Binding Presets.CanEditSelectedPreset}"
+                                                      ToolTip.Tip="D-pad direction" />
+                                            <ComboBox Grid.Column="2"
+                                                      ItemsSource="{Binding Presets.InputKeys}"
+                                                      SelectedItem="{Binding Presets.NewKey}"
+                                                      IsEnabled="{Binding Presets.CanEditSelectedPreset}"
+                                                      ToolTip.Tip="Physical keyboard or mouse key">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Converter={StaticResource InputKeyDisplay}}" />
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                            <Button Grid.Column="4"
+                                                       Content="Add D-pad"
+                                                       Command="{Binding Presets.AddDpadBindingCommand}"
+                                                       VerticalAlignment="Center"
+                                                       ToolTip.Tip="Map the selected D-pad direction to the selected key." Classes="Secondary"/>
+                                        </Grid>
+
+                                        <Grid Margin="0,8,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <ComboBox Grid.Column="0"
+                                                      ItemsSource="{Binding Presets.StickAxes}"
+                                                      SelectedItem="{Binding Presets.NewStickAxis}"
+                                                      IsEnabled="{Binding Presets.CanEditSelectedPreset}"
+                                                      ToolTip.Tip="Left stick (X/Y) or right stick (Rx/Ry) axis" />
+                                            <ComboBox Grid.Column="2"
+                                                      ItemsSource="{Binding Presets.AxisDirections}"
+                                                      SelectedItem="{Binding Presets.NewAxisDirection}"
+                                                      IsEnabled="{Binding Presets.CanEditSelectedPreset}"
+                                                      ToolTip.Tip="Axis direction: Min (-) or Max (+)" />
+                                            <Button Grid.Column="4"
+                                                       Content="Add stick"
+                                                       Command="{Binding Presets.AddAxisBindingCommand}"
+                                                       VerticalAlignment="Center"
+                                                       ToolTip.Tip="Map the selected stick axis direction to the selected key." Classes="Secondary"/>
+                                        </Grid>
+                                    </StackPanel>
                                 </StackPanel>
 
                                 <!-- Other mappings stored in the preset file -->
@@ -454,7 +517,7 @@
                                         <TextBlock FontWeight="SemiBold" Text="Other mappings" />
                                         <TextBlock Margin="0,4,0,0"
                                                       Classes="CaptionText"
-                                                      Text="Triggers, axes, D-pad, custom functions, chords, toggles and macros stored in the preset file. Custom presets can remove individual entries; built-in presets are read-only." />
+                                                      Text="Triggers, axes, D-pad, custom functions, chords, toggles and macros stored in the preset file. Any preset can remove individual entries." />
                                     </StackPanel>
 
                                     <Grid>
@@ -493,7 +556,7 @@
                                                                            IsVisible="{Binding CanRemove}"
                                                                            VerticalAlignment="Center"
                                                                            Margin="8,0,0,0"
-                                                                           ToolTip.Tip="Remove this mapping from the selected custom preset." Classes="Secondary"/>
+                                                                           ToolTip.Tip="Remove this mapping from the selected preset." Classes="Secondary"/>
                                                             </Grid>
                                                         </Border>
                                                     </DataTemplate>

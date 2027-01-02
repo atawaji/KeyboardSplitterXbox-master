@@ -47,4 +47,17 @@ public interface IHidMaskingService : IDisposable
     /// Clears the rules and asks the proxy to stop hiding devices.
     /// </summary>
     void Clear();
+
+    /// <summary>
+    /// Re-resolves the proxy executable after the helper was installed, updated or rolled back.
+    /// </summary>
+    void RefreshProxyPath()
+    {
+    }
+
+    /// <summary>
+    /// Returns running applications or games that can be offered as one-click masking rule
+    /// suggestions. Suggestions never create or apply rules on their own.
+    /// </summary>
+    IReadOnlyList<HidShimProcessCandidate> FindRunningProcessSuggestions() => Array.Empty<HidShimProcessCandidate>();
 }

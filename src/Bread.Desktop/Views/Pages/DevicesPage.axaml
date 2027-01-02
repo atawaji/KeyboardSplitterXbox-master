@@ -16,6 +16,100 @@
                               Text="Assign multiple keyboards and mice to each virtual controller. Enable or disable a binding independently of presets, mark it shared to use it across slots, and layer a device-specific mapping profile over the slot preset." />
             </StackPanel>
 
+            <!-- Device cleanup: ghost/offline entries are offered directly; active duplicates require per-device confirmation and an inventory backup. -->
+            <Border Classes="SectionCard" IsVisible="{Binding HasDeviceCleanup}">
+                <StackPanel>
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel>
+                            <TextBlock Classes="SectionTitleText" Text="Device cleanup" />
+                            <TextBlock Classes="SectionBodyText" Margin="0,4,0,0" TextWrapping="Wrap"
+                                       Text="Ghost or offline entries can be removed directly. Active duplicate entries require confirming each device first; Bread writes an inventory backup before invoking the elevated removal." />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="Rescan devices"
+                                Command="{Binding RefreshDeviceCleanupCommand}"
+                                Classes="Secondary" VerticalAlignment="Top" />
+                    </Grid>
+                    <TextBlock Classes="InlineEmptyState"
+                               Margin="0,8,0,0"
+                               TextWrapping="Wrap"
+                               IsVisible="{Binding HasDeviceCleanupError}"
+                               Text="{Binding DeviceCleanupError}" />
+                    <TextBlock Classes="InlineEmptyState"
+                               Margin="0,8,0,0"
+                               IsVisible="{Binding HasCleanupCandidates, Converter={StaticResource InverseBool}}"
+                               Text="No ghost or duplicate devices detected." />
+
+                    <StackPanel IsVisible="{Binding HasGhostDevices}" Margin="0,16,0,0">
+                        <TextBlock FontWeight="SemiBold" Text="Ghost or offline devices" />
+                        <TextBlock FontSize="12" Classes="SecondaryText" Margin="0,2,0,0"
+                                   TextWrapping="Wrap" Text="{Binding GhostDevicesSummary}" />
+                        <ItemsControl ItemsSource="{Binding GhostDevices}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,12,0,0">
+                                        <Border Classes="SectionDivider" />
+                                        <Grid Margin="0,12,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Margin="0,0,12,0">
+                                                <TextBlock FontWeight="SemiBold" Text="{Binding DisplayNameWithKind}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock FontSize="12" Classes="SecondaryText" Margin="0,2,0,0"
+                                                           TextWrapping="Wrap" Text="{Binding DetailText}" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="Remove ghost"
+                                                    Command="{Binding RemoveCommand}"
+                                                    Classes="Secondary" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel IsVisible="{Binding HasDuplicateDevices}" Margin="0,16,0,0">
+                        <TextBlock FontWeight="SemiBold" Text="Active duplicate devices" />
+                        <TextBlock FontSize="12" Classes="SecondaryText" Margin="0,2,0,0"
+                                   TextWrapping="Wrap" Text="{Binding DuplicateDevicesSummary}" />
+                        <ItemsControl ItemsSource="{Binding DuplicateDevices}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,12,0,0">
+                                        <Border Classes="SectionDivider" />
+                                        <Grid Margin="0,12,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Margin="0,0,12,0">
+                                                <TextBlock FontWeight="SemiBold" Text="{Binding DisplayNameWithKind}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock FontSize="12" Classes="SecondaryText" Margin="0,2,0,0"
+                                                           TextWrapping="Wrap" Text="{Binding DetailText}" />
+                                                <CheckBox Margin="0,8,0,0"
+                                                          Content="{Binding ConfirmationText}"
+                                                          IsChecked="{Binding IsConfirmed, Mode=TwoWay}" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="Remove active duplicate"
+                                                    Command="{Binding RemoveCommand}"
+                                                    Classes="Secondary" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0"
+                                IsVisible="{Binding HasLastDeviceBackupPath}">
+                        <TextBlock Classes="FieldLabel" Margin="0,0,8,0" Text="Last inventory backup:" />
+                        <TextBlock FontSize="12" Classes="SecondaryText" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" MaxWidth="620"
+                                   Text="{Binding LastDeviceBackupPath}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
             <!-- Add a connected or previously known physical device to a slot. -->
             <Border Classes="SectionCard">
                 <StackPanel>

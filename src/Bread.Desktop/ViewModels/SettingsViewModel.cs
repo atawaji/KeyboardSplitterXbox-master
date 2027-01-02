@@ -21,7 +21,10 @@ public sealed class HotkeyBindingViewModel : ObservableObject
         Action = action;
         DisplayName = SettingsViewModel.GetHotkeyDisplayName(action);
         _gesture = gesture;
+        ClearCommand = new RelayCommand(() => Gesture = string.Empty);
     }
+
+    public RelayCommand ClearCommand { get; }
 
     public HotkeyAction Action { get; }
 
@@ -58,6 +61,7 @@ public sealed class SettingsViewModel : ObservableObject
     private string _inputQueueCapacity = "2048";
     private string _movementQueueCapacity = "64";
     private string _stuckKeyTimeoutSeconds = "10";
+    private bool _useDedicatedGpu;
     private string _mouseMoveDeadZone = "0";
     private bool _startCaptureOnStartup = true;
     private bool _automaticSwitchingEnabled = true;
@@ -156,6 +160,16 @@ public sealed class SettingsViewModel : ObservableObject
     {
         get => _stuckKeyTimeoutSeconds;
         set => SetProperty(ref _stuckKeyTimeoutSeconds, value ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Requests the dedicated/high-performance GPU for the 3D visual mapper renderer. Takes
+    /// effect the next time Bread starts.
+    /// </summary>
+    public bool UseDedicatedGpu
+    {
+        get => _useDedicatedGpu;
+        set => SetProperty(ref _useDedicatedGpu, value);
     }
 
     public string MouseMoveDeadZone
@@ -264,8 +278,6 @@ public sealed class SettingsViewModel : ObservableObject
                 CloseToTray = CloseToTray,
                 Theme = Theme,
                 Language = AppSettings.DefaultLanguage,
-                // Owned by the shell toggle; a stale settings draft must not revert it.
-                UiMode = _service.Current.General.UiMode,
             },
             Performance = new PerformanceSettings
             {
@@ -285,6 +297,10 @@ public sealed class SettingsViewModel : ObservableObject
                     "Stuck-key timeout",
                     parseErrors,
                     10),
+            },
+            Rendering = new RenderingPreferences
+            {
+                UseDedicatedGpu = UseDedicatedGpu,
             },
             Input = new InputPreferences
             {
@@ -331,6 +347,12 @@ public sealed class SettingsViewModel : ObservableObject
             {
                 AutoStart = _service.Current.Integrations.AutoStart,
                 TargetProcess = _service.Current.Integrations.TargetProcess,
+            },
+            // Owned by the shell onboarding bars and their reset action on this page; a
+            // settings draft must not resurrect dismissed guides.
+            Onboarding = new OnboardingPreferences
+            {
+                DismissedPages = new List<string>(_service.Current.Onboarding.DismissedPages),
             },
         };
 
@@ -407,6 +429,7 @@ public sealed class SettingsViewModel : ObservableObject
         InputQueueCapacity = settings.Performance.InputQueueCapacity.ToString(CultureInfo.InvariantCulture);
         MovementQueueCapacity = settings.Performance.MovementQueueCapacity.ToString(CultureInfo.InvariantCulture);
         StuckKeyTimeoutSeconds = settings.Performance.StuckKeyTimeoutSeconds.ToString(CultureInfo.InvariantCulture);
+        UseDedicatedGpu = settings.Rendering.UseDedicatedGpu;
         MouseMoveDeadZone = settings.Input.MouseMoveDeadZone.ToString(CultureInfo.InvariantCulture);
         StartCaptureOnStartup = settings.Input.StartCaptureOnStartup;
         AutomaticSwitchingEnabled = settings.Profiles.AutomaticSwitchingEnabled;

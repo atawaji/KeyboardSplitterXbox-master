@@ -20,12 +20,18 @@
     <ProjectReference Include="..\Bread.Launcher\Bread.Launcher.csproj"
                       ReferenceOutputAssembly="false"
                       Private="false" />
+    <!-- Build the first-party hidshim helper and ship its verified bundle under hidshim\. -->
+    <ProjectReference Include="..\Bread.HidShim\Bread.HidShim.csproj"
+                      ReferenceOutputAssembly="false"
+                      Private="false" />
   </ItemGroup>
 
   <!-- Solution builds pass Platform=x64 (output under bin\x64); direct project builds default to AnyCPU (bin). -->
   <PropertyGroup>
     <LauncherOutputRoot>..\Bread.Launcher\bin\</LauncherOutputRoot>
     <LauncherOutputRoot Condition="'$(Platform)' != '' and '$(Platform)' != 'AnyCPU'">..\Bread.Launcher\bin\$(Platform)\</LauncherOutputRoot>
+    <HidShimOutputRoot>..\Bread.HidShim\bin\</HidShimOutputRoot>
+    <HidShimOutputRoot Condition="'$(Platform)' != '' and '$(Platform)' != 'AnyCPU'">..\Bread.HidShim\bin\$(Platform)\</HidShimOutputRoot>
   </PropertyGroup>
 
   <Target Name="CopyLauncherOutput" AfterTargets="Build">
@@ -38,6 +44,48 @@
     <Copy SourceFiles="@(LauncherOutputFiles)"
           DestinationFolder="$(OutDir)"
           SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="CopyHidShimOutput" AfterTargets="Build">
+    <ItemGroup>
+      <HidShimOutputFiles Include="$(HidShimOutputRoot)$(Configuration)\$(TargetFramework)\hidshim.exe" />
+      <HidShimOutputFiles Include="$(HidShimOutputRoot)$(Configuration)\$(TargetFramework)\hidshim.dll" />
+      <HidShimOutputFiles Include="$(HidShimOutputRoot)$(Configuration)\$(TargetFramework)\hidshim.deps.json" />
+      <HidShimOutputFiles Include="$(HidShimOutputRoot)$(Configuration)\$(TargetFramework)\hidshim.runtimeconfig.json" />
+      <HidShimOutputFiles Include="$(HidShimOutputRoot)$(Configuration)\$(TargetFramework)\hidshim.manifest.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(HidShimOutputFiles)"
+          DestinationFolder="$(OutDir)hidshim"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+  <!-- First-party companion apps ship as standalone processes under Apps\ beside Bread.exe.
+       They are published here instead of through a ProjectReference so Bread never links
+       their WPF/AI dependencies, and the target stays incremental on BreadAim.exe. -->
+  <PropertyGroup>
+    <BreadBoxAimProject>..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\Bread.Aim.App.csproj</BreadBoxAimProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <BreadBoxAimInput Include="$(BreadBoxAimProject)" />
+    <BreadBoxAimInput Include="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\**\*.cs" Exclude="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\bin\**;..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\obj\**" />
+    <BreadBoxAimInput Include="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\**\*.xaml" Exclude="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\bin\**;..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\obj\**" />
+    <BreadBoxAimInput Include="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\**\*.json" Exclude="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\bin\**;..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\obj\**" />
+    <BreadBoxAimInput Include="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\**\*.onnx" Exclude="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\bin\**;..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\obj\**" />
+    <BreadBoxAimInput Include="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\**\*.ico" Exclude="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\bin\**;..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\obj\**" />
+    <BreadBoxAimInput Include="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\**\*.png" Exclude="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\bin\**;..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\obj\**" />
+    <BreadBoxAimInput Include="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\**\*.ttf" Exclude="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\bin\**;..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\obj\**" />
+    <BreadBoxAimInput Include="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\**\*.otf" Exclude="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\bin\**;..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.App\obj\**" />
+    <BreadBoxAimInput Include="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.Core\**\*.cs" Exclude="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.Core\bin\**;..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.Core\obj\**" />
+    <BreadBoxAimInput Include="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.Core\**\*.csproj" Exclude="..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.Core\bin\**;..\Bread.Apps\BreadBox.Aim\src\Bread.Aim.Core\obj\**" />
+  </ItemGroup>
+
+  <Target Name="PublishBreadBoxAim"
+          AfterTargets="Build"
+          Condition="Exists('$(BreadBoxAimProject)') and '$(DesignTimeBuild)' != 'true' and '$(SkipBreadAppsPublish)' != 'true'"
+          Inputs="@(BreadBoxAimInput)"
+          Outputs="$(OutDir)Apps\BreadBox.Aim\BreadAim.exe">
+    <Exec Command="dotnet publish &quot;$(BreadBoxAimProject)&quot; -c Release -r win-x64 -p:IsCuda=false --nologo -v:minimal -o &quot;$(OutDir)Apps\BreadBox.Aim&quot;" />
   </Target>
 
   <ItemGroup>

@@ -61,6 +61,109 @@
                     </StackPanel>
                 </Border>
 
+                <!-- First-party helper install/update/rollback -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="9"
+                                     Height="9"
+                                     Margin="0,0,8,0"
+                                     VerticalAlignment="Center"
+                                     Classes="StatusDot"
+                                     Classes.Ok="{Binding Masking.IsHelperInstalled}"
+                                     Classes.Warn="{Binding Masking.IsHelperInstalled, Converter={StaticResource InverseBool}}" />
+                            <TextBlock Classes="SectionTitleText"
+                                       Text="Bundled first-party helper" />
+                        </StackPanel>
+                        <TextBlock Margin="0,8,0,0"
+                                   Classes="SectionBodyText"
+                                   TextWrapping="Wrap"
+                                   Text="{Binding Masking.InstallerStatusText}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <TextBlock Classes="CaptionText" Text="Installed:" />
+                            <TextBlock Margin="6,0,16,0" Classes="MonoText" Text="{Binding Masking.InstalledVersionText}" />
+                            <TextBlock Classes="CaptionText" Text="Bundled:" />
+                            <TextBlock Margin="6,0,16,0" Classes="MonoText" Text="{Binding Masking.BundledVersionText}" />
+                            <TextBlock Classes="CaptionText" Text="Rollback:" />
+                            <TextBlock Margin="6,0,0,0" Classes="MonoText" Text="{Binding Masking.RollbackVersionText}" />
+                        </StackPanel>
+                        <StackPanel Classes="ActionRow">
+                            <Button Content="Install or update helper"
+                                    Command="{Binding Masking.InstallOrUpdateHelperCommand}"
+                                    shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowDownload24}"
+                                    Margin="0,0,12,0"
+                                    ToolTip.Tip="Verify the bundled helper checksum, then install or update it under %LocalAppData%\Bread\hidshim\bin."
+                                    Classes="Primary" />
+                            <Button Content="Roll back helper"
+                                    Command="{Binding Masking.RollbackHelperCommand}"
+                                    shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowUndo24}"
+                                    ToolTip.Tip="Restore the previous verified helper copied during the last install or update."
+                                    Classes="Secondary" />
+                        </StackPanel>
+                        <TextBlock Margin="0,8,0,0"
+                                   Classes="CaptionText"
+                                   TextWrapping="Wrap"
+                                   IsVisible="{Binding Masking.HasInstaller, Converter={StaticResource InverseBool}}"
+                                   Text="The helper installer is not composed for this host." />
+                    </StackPanel>
+                </Border>
+
+                <!-- Running application suggestions -->
+                <Border Classes="SectionCard">
+                    <StackPanel>
+                        <TextBlock Classes="SectionTitleText"
+                                   Text="Running applications and games" />
+                        <TextBlock Margin="0,8,0,0"
+                                   Classes="SectionBodyText"
+                                   TextWrapping="Wrap"
+                                   Text="One-click suggestions only add an unsaved rule to the form below. Nothing is saved or applied until you review the rule and choose Apply rules." />
+                        <StackPanel Classes="ActionRow">
+                            <Button Content="Refresh running apps"
+                                    Command="{Binding Masking.RefreshSuggestionsCommand}"
+                                    shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowClockwise24}"
+                                    ToolTip.Tip="Refresh the list of running windowed applications and games."
+                                    Classes="Secondary" />
+                        </StackPanel>
+                        <TextBlock Margin="0,12,0,0"
+                                   FontSize="12.5"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   Text="{Binding Masking.SuggestionsSummary}" />
+                        <ItemsControl ItemsSource="{Binding Masking.SuggestedProcesses}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="0,10,0,0"
+                                            Padding="0,10,0,0"
+                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="0,1,0,0">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Margin="0,0,12,0">
+                                                <TextBlock FontWeight="SemiBold"
+                                                           Text="{Binding ProcessName}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock FontSize="11.5"
+                                                           Classes="SecondaryText"
+                                                           Text="{Binding DisplayName}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1"
+                                                    Content="Add suggested rule"
+                                                    Command="{Binding $parent[ItemsControl].DataContext.Masking.AddSuggestedRuleCommand}"
+                                                    CommandParameter="{Binding}"
+                                                    VerticalAlignment="Center"
+                                                    ToolTip.Tip="Add an editable masking rule for this process. You still need to review and apply it."
+                                                    Classes="Secondary" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
                 <!-- Rules -->
                 <Border Classes="SectionCard">
                     <StackPanel>
@@ -142,7 +245,7 @@
                                             <Button Grid.Row="1"
                                                        Grid.Column="6"
                                                        Content="Remove"
-                                                       Command="{Binding DataContext.Masking.RemoveRuleCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                       Command="{Binding $parent[ItemsControl].DataContext.Masking.RemoveRuleCommand}"
                                                        CommandParameter="{Binding}"
                                                        VerticalAlignment="Center"
                                                        ToolTip.Tip="Remove this masking rule." Classes="Destructive"/>

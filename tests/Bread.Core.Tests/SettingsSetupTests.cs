@@ -65,13 +65,12 @@ public sealed class SettingsSetupTests
             var store = new SettingsStore(path);
 
             // Legacy profile with a general block and existing content: no setup section,
-            // missing uiMode -> Expert rule still applies independently.
+            // section is upgraded while the retired uiMode field is ignored.
             File.WriteAllText(
                 path,
                 "{ \"schemaVersion\": 1, \"general\": { \"theme\": \"Dark\", \"startMinimized\": true } }");
             var withGeneral = store.Load();
             Assert.True(withGeneral.Setup.Completed);
-            Assert.Equal(AppSettings.UiModeExpert, withGeneral.General.UiMode);
             Assert.Equal("Dark", withGeneral.General.Theme);
             Assert.True(withGeneral.General.StartMinimized);
             Assert.Null(store.LastLoadError);
@@ -80,15 +79,13 @@ public sealed class SettingsSetupTests
             File.WriteAllText(path, "{ \"schemaVersion\": 1 }");
             var bare = store.Load();
             Assert.True(bare.Setup.Completed);
-            Assert.Equal(AppSettings.UiModeExpert, bare.General.UiMode);
 
-            // Legacy profile that had a modern uiMode already keeps Simple and still upgrades setup.
+            // Legacy profile that carried a retired uiMode still upgrades setup unchanged.
             File.WriteAllText(
                 path,
                 "{ \"schemaVersion\": 1, \"general\": { \"uiMode\": \"Simple\" }, \"performance\": { \"inputQueueCapacity\": 128 } }");
             var withUiMode = store.Load();
             Assert.True(withUiMode.Setup.Completed);
-            Assert.Equal(AppSettings.UiModeSimple, withUiMode.General.UiMode);
             Assert.Equal(128, withUiMode.Performance.InputQueueCapacity);
         }
         finally
@@ -130,7 +127,6 @@ public sealed class SettingsSetupTests
             Assert.True(loaded.Setup.KeyboardBlockingEnabled);
             Assert.True(loaded.Setup.IntegrationsEnabled);
             Assert.Equal(4, loaded.Setup.ResumeStep);
-            Assert.Equal(AppSettings.UiModeSimple, loaded.General.UiMode);
             Assert.Null(store.LastLoadError);
 
             // Section name matching is case-insensitive, so an empty setup object is modern too.
@@ -373,7 +369,7 @@ public sealed class SettingsSetupTests
             var path = Path.Combine(dir, SettingsStore.FileName);
             var store = new SettingsStore(path);
 
-            // Backup is a legacy document (no setup section, no uiMode).
+            // Backup is a legacy document (no setup section and a retired uiMode field).
             File.WriteAllText(
                 SettingsStore.GetBackupPath(path),
                 "{ \"schemaVersion\": 1, \"general\": { \"theme\": \"Dark\" } }");
@@ -384,7 +380,6 @@ public sealed class SettingsSetupTests
             Assert.True(store.LastLoadRecoveredFromBackup);
             Assert.NotNull(store.LastLoadError);
             Assert.True(recovered.Setup.Completed);
-            Assert.Equal(AppSettings.UiModeExpert, recovered.General.UiMode);
             Assert.Equal("Dark", recovered.General.Theme);
 
             // When the backup is modern with setup completed=false, recovery keeps it incomplete.

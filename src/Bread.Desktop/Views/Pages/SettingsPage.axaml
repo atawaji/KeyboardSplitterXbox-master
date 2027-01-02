@@ -133,6 +133,30 @@
                 </StackPanel>
             </Border>
 
+            <!-- Rendering -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <controls:SymbolIcon Symbol="Options24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Classes="SectionTitleText" Text="Rendering" />
+                    </StackPanel>
+                    <TextBlock Margin="0,8,0,16"
+                                  Classes="CaptionText"
+                                  Text="Visual Mapper 3D models render through Avalonia and Skia. Changes here require restarting Bread to take effect." />
+                    <CheckBox Content="Prefer dedicated (high-performance) GPU for 3D visuals"
+                              IsChecked="{Binding Settings.UseDedicatedGpu, Mode=TwoWay}"
+                              AutomationProperties.Name="Prefer dedicated GPU"
+                              ToolTip.Tip="Requests the high-performance GPU with Direct3D 11 via ANGLE. Bread falls back to software rendering when no GPU context is available." />
+                    <TextBlock Margin="0,8,0,0"
+                                  Classes="CaptionText"
+                                  TextWrapping="Wrap"
+                                  Text="Takes effect the next time Bread starts. The Visual Mapper header shows the active renderer and whether Bread fell back to software rendering." />
+                </StackPanel>
+            </Border>
+
             <!-- Input -->
             <Border Classes="SectionCard">
                 <StackPanel>
@@ -235,6 +259,27 @@
                 </StackPanel>
             </Border>
 
+            <!-- Onboarding tips -->
+            <Border Classes="SectionCard">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <controls:SymbolIcon Symbol="Info24"
+                                       FontSize="18"
+                                       Margin="0,0,8,0"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Classes="SectionTitleText" Text="Onboarding tips" />
+                    </StackPanel>
+                    <TextBlock Margin="0,8,0,12"
+                                  Classes="CaptionText"
+                                  Text="Every non-diagnostic page shows a short guide with a one-click primary action and its own dismiss button. Dismissals are saved per page. Reset restores every guide, including the current page." />
+                    <Button Content="Reset onboarding tips"
+                               Command="{Binding ResetOnboardingCommand}"
+                               shadui:ButtonAssist.Icon="{controls:SymbolIconExtension ArrowClockwise24}"
+                               Classes="Secondary"
+                               HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+
             <!-- Updates -->
             <Border Classes="SectionCard">
                 <StackPanel>
@@ -275,7 +320,7 @@
                     </StackPanel>
                     <TextBlock Margin="0,8,0,16"
                                   Classes="CaptionText"
-                                  Text="Global shortcuts register with Windows when settings are saved. Use chords such as Ctrl+Alt+F9, Win+Shift+S or F10; leave a field empty to unbind it. Duplicate chords are rejected before saving." />
+                                  Text="Click a shortcut field, then press the key combination you want (for example Ctrl+Alt+F9, Win+Shift+S or F10). Press Esc to cancel. Leave a field unset to unbind it; duplicate chords are rejected before saving." />
                     <CheckBox Content="Enable global hotkeys"
                               IsChecked="{Binding Settings.HotkeysEnabled, Mode=TwoWay}"
                               Margin="0,0,0,16" />
@@ -285,12 +330,20 @@
                                 <StackPanel Margin="0,0,0,16">
                                     <TextBlock Classes="FieldLabel"
                                                   Text="{Binding DisplayName}" />
-                                    <TextBox
-                                             Width="260"
-                                             MaxWidth="260"
-                                             HorizontalAlignment="Left"
-                                             MinWidth="220"
-                                             Text="{Binding Gesture, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding DisplayName}" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <controls:HotkeyRecorder
+                                                 Classes="Secondary"
+                                                 Width="260"
+                                                 MinWidth="220"
+                                                 HorizontalAlignment="Left"
+                                                 AutomationProperties.Name="{Binding DisplayName}"
+                                                 Gesture="{Binding Gesture, Mode=TwoWay}" />
+                                        <Button Content="Clear"
+                                                Command="{Binding ClearCommand}"
+                                                Classes="Secondary"
+                                                Margin="8,0,0,0"
+                                                ToolTip.Tip="Unbind this shortcut." />
+                                    </StackPanel>
                                 </StackPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>

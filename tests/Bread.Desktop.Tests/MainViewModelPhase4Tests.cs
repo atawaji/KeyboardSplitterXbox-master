@@ -109,7 +109,7 @@ public class MainViewModelPhase4Tests
             mapper.Mappings,
             mapping => mapping.Direction == MappingDirection.KeyboardToGamepad
                 && mapping.SourceInputId.SemanticId == "Key.S"
-                && mapping.TargetAction.SemanticId == "Pad.FaceSouth");
+                && mapping.TargetAction.SemanticId == "Pad.FaceNorth");
         var loaded = new MappingProfileStore(fixture.Options.MappingProfilesFilePath).Load()
             .Single(profile => profile.ProfileId == activeProfile.ProfileId);
         Assert.Equal(expected, loaded.Mappings.Count);

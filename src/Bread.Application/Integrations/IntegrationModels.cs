@@ -202,6 +202,62 @@ public sealed class IntegrationBridgeOptions
     /// <c>.exe</c>) and the full executable path.
     /// </summary>
     public string TargetProcess { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Client id prefixes whose approvals are scoped to the live connection only. A client id
+    /// matches a prefix when it equals the prefix or starts with <c>prefix + "."</c>. Matching
+    /// clients are never auto-approved from persisted grants, their approvals are not
+    /// persisted, and any stale stored grant for them is removed on approval. The default
+    /// covers <c>breadbox.aim</c> and <c>breadbox.aim.*</c>.
+    /// </summary>
+    public IReadOnlyList<string> SessionScopedClientIdPrefixes { get; init; } = new[] { "breadbox.aim" };
+
+    /// <summary>
+    /// Optional predicate that marks a client id as session-scoped. Checked in addition to
+    /// <see cref="SessionScopedClientIdPrefixes"/>.
+    /// </summary>
+    public Func<string, bool>? SessionScopedClientPredicate { get; init; }
+
+    /// <summary>Returns whether approvals for <paramref name="clientId"/> are session-scoped.</summary>
+    public bool IsSessionScopedClientId(string? clientId)
+    {
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            return false;
+        }
+
+        if (SessionScopedClientPredicate is not null && SessionScopedClientPredicate(clientId))
+        {
+            return true;
+        }
+
+        if (SessionScopedClientIdPrefixes is null)
+        {
+            return false;
+        }
+
+        foreach (var candidate in SessionScopedClientIdPrefixes)
+        {
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                continue;
+            }
+
+            var prefix = candidate.Trim().TrimEnd('.');
+            if (prefix.Length == 0)
+            {
+                continue;
+            }
+
+            if (string.Equals(clientId, prefix, StringComparison.OrdinalIgnoreCase)
+                || clientId.StartsWith(prefix + ".", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }
 
 /// <summary>Canonical capability ordering and write-access helpers shared by the bridge and store.</summary>

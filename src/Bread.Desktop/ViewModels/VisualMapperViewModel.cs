@@ -9,6 +9,7 @@ using Bread.Core.Domain;
 using Bread.Core.Input;
 using Bread.Core.Preset;
 using Bread.Desktop.Commands;
+using Bread.Desktop.Rendering;
 using Bread.Desktop.Services;
 using Bread.Desktop.Visualization;
 
@@ -91,6 +92,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
     private VisualMouseState? _selectedMouseControl;
     private string _searchText = string.Empty;
     private string _statusMessage = "Ready.";
+    private string _rendererStatusText = RenderDiagnostics.CurrentStatusText;
     private bool _isDetecting;
     private string _detectPrompt = "Select a control to begin mapping.";
     private StickAxisTarget _selectedStickAxis = StickAxisTarget.X;
@@ -216,6 +218,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
         _host.MouseMovementObserved += OnMouseMovementObserved;
         _host.PropertyChanged += OnHostPropertyChanged;
         _inputStateStore.StateChanged += OnInputStateChanged;
+        RenderDiagnostics.Changed += OnRenderDiagnosticsChanged;
 
         // Collections feeding the views
         FillMouseDevices(suppressStatus: true);
@@ -380,6 +383,12 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
     public string CurrentKeyboardModelLabel => SelectedKeyboardLayout is null
         ? "Compact keyboard model (no numpad)"
         : $"Compact keyboard model · {SelectedKeyboardLayout.DisplayName} (no numpad)";
+
+    /// <summary>
+    /// Human-readable renderer state: whether the dedicated-GPU preference is active, which
+    /// adapter Avalonia selected and whether Skia produced a GPU or software context.
+    /// </summary>
+    public string RendererStatusText => _rendererStatusText;
 
     // Source model visibility: the controller model is always shown; the keyboard/mouse switch
     // picks which source model sits beside it on narrow windows, and wide windows show all
@@ -1667,7 +1676,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
             _host.SaveMappingProfile(_profile);
             var presetSynced = false;
             var selectedPreset = _host.SelectedPreset;
-            if (selectedPreset is not null && !_host.PresetManager.IsProtectedPreset(selectedPreset.Name))
+            if (selectedPreset is not null)
             {
                 PresetMappingAdapter.ApplyProfileToPreset(_profile, selectedPreset);
                 _host.SavePresets();
@@ -3093,6 +3102,26 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
         OnPropertyChanged(nameof(ConflictSummary));
     }
 
+    private void OnRenderDiagnosticsChanged(object? sender, EventArgs e)
+    {
+        RunOnUiThread(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var text = RenderDiagnostics.CurrentStatusText;
+            if (string.Equals(_rendererStatusText, text, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _rendererStatusText = text;
+            OnPropertyChanged(nameof(RendererStatusText));
+        });
+    }
+
     // Input handling
     private static void RunOnUiThread(Action action) => UiThread.InvokeOrPost(action);
 
@@ -3219,6 +3248,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
                 {
                     controlState.IsPressed = semanticValue.IsPressed;
                     controlState.AnalogValue = semanticValue.IsDigital ? 0 : semanticValue.AnalogValue;
+                    UpdateStickVector(controlState, snapshot);
                 }
                 else
                 {
@@ -3227,6 +3257,8 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
                         unchecked((int)ComputeControlCode(controlState.ControlId)));
                     controlState.IsPressed = snapshot.IsPressed(physicalId);
                     controlState.AnalogValue = snapshot.GetAnalogValue(physicalId);
+                    controlState.AnalogX = 0;
+                    controlState.AnalogY = 0;
                 }
             }
 
@@ -3276,6 +3308,34 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
                 }
             }
         });
+    }
+
+    private static void UpdateStickVector(VisualControlState controlState, InputSnapshot snapshot)
+    {
+        if (controlState.ControlType != ControllerControlType.Stick)
+        {
+            controlState.AnalogX = 0;
+            controlState.AnalogY = 0;
+            return;
+        }
+
+        var x = 0.0;
+        var y = 0.0;
+        if (!string.IsNullOrEmpty(controlState.SemanticId))
+        {
+            if (snapshot.TryGetGamepadValue(controlState.SemanticId + "X", out var xValue) && !xValue.IsDigital)
+            {
+                x = Math.Clamp(xValue.AnalogValue, -1.0, 1.0);
+            }
+
+            if (snapshot.TryGetGamepadValue(controlState.SemanticId + "Y", out var yValue) && !yValue.IsDigital)
+            {
+                y = Math.Clamp(yValue.AnalogValue, -1.0, 1.0);
+            }
+        }
+
+        controlState.AnalogX = x;
+        controlState.AnalogY = y;
     }
 
     /// <summary>
@@ -3831,6 +3891,7 @@ public sealed class VisualMapperViewModel : ObservableObject, IControllerVisualS
         _host.MouseMovementObserved -= OnMouseMovementObserved;
         _host.PropertyChanged -= OnHostPropertyChanged;
         _inputStateStore.StateChanged -= OnInputStateChanged;
+        RenderDiagnostics.Changed -= OnRenderDiagnosticsChanged;
         _circular.PresetSelectionChanged -= OnCircularPresetSelectionChanged;
         _movementCts?.Cancel();
         _movementCts?.Dispose();
@@ -4172,6 +4233,8 @@ public sealed class VisualControlState : ObservableObject
     private bool _isMapped;
     private bool _isHovered;
     private double _analogValue;
+    private double _analogX;
+    private double _analogY;
 
     public VisualControlState(ControllerVisualControlDefinition definition)
     {
@@ -4218,6 +4281,20 @@ public sealed class VisualControlState : ObservableObject
     {
         get => _analogValue;
         set => SetProperty(ref _analogValue, value);
+    }
+
+    /// <summary>For sticks: normalized horizontal deflection (-1..1, +1 right).</summary>
+    public double AnalogX
+    {
+        get => _analogX;
+        set => SetProperty(ref _analogX, value);
+    }
+
+    /// <summary>For sticks: normalized vertical deflection (-1..1, +1 up).</summary>
+    public double AnalogY
+    {
+        get => _analogY;
+        set => SetProperty(ref _analogY, value);
     }
 
     /// <summary>For sticks: normalized deflection magnitude (0-1).</summary>

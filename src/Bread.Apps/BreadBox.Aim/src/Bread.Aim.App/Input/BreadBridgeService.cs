@@ -24,6 +24,12 @@ public static class BreadBridgeService
 
     public static int RateHz { get; private set; } = BreadOutputPump.DefaultRateHz;
 
+    /// <summary>Per-process client id presented to Bread, when started.</summary>
+    public static string? SessionClientId => _bridge?.ClientId;
+
+    /// <summary>Per-process client display name presented to Bread, when started.</summary>
+    public static string? SessionClientName => _bridge?.ClientName;
+
     /// <summary>Raised from a background thread whenever the bridge state changes.</summary>
     public static event Action<BridgeSnapshot>? StatusChanged;
 
@@ -35,7 +41,8 @@ public static class BreadBridgeService
             _started = true;
             RateHz = Math.Clamp(rateHz, BreadOutputPump.MinRateHz, BreadOutputPump.MaxRateHz);
             var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
-            var bridge = new BreadBridge(BreadBridgeDefaults.ClientId, BreadBridgeDefaults.ClientName, version,
+            var identity = BreadBridgeDefaults.CreateSessionIdentity();
+            var bridge = new BreadBridge(identity.ClientId, identity.ClientName, version,
                 BreadBridgeDefaults.Capabilities, autoReconnect: true);
             _bridge = bridge;
             bridge.Changed += OnBridgeChanged;

@@ -587,7 +587,7 @@ public sealed class IntegrationsPageContractTests
     }
 
     [Fact]
-    public void MainWindow_NavigationListsIntegrationsBetweenMaskingAndDiagnosticsAsExpertOnly()
+    public void MainWindow_NavigationListsIntegrationsBetweenMaskingAndDiagnostics()
     {
         var items = MainWindow.Value.Descendants(ShadUi + "SidebarItem").ToList();
         var names = items.Select(item => Attr(item, "Content")).ToList();
@@ -601,7 +601,7 @@ public sealed class IntegrationsPageContractTests
 
         var item = items[integrationsIndex];
         Assert.Equal("Integrations", Attr(item, "Tag"));
-        Assert.Equal("{Binding IsExpertMode}", Attr(item, "IsVisible"));
+        Assert.Null(Attr(item, "IsVisible"));
         var icon = Assert.Single(item.Descendants(Controls + "SymbolIcon"));
         Assert.Equal("PlugConnected24", Attr(icon, "Symbol"));
     }

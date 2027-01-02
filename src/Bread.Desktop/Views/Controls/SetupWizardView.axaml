@@ -61,7 +61,7 @@
                             </StackPanel>
                             <TextBlock Classes="CaptionText"
                                           Margin="0,16,0,0"
-                                          Text="You can cancel at any time. Nothing is saved until you finish, and you can run setup again later from Home or Settings." />
+                                          Text="You can cancel at any time. Nothing is saved until you finish, and you can run setup again later from Settings." />
                         </StackPanel>
 
                         <!-- Step 1: Environment -->
@@ -237,7 +237,7 @@
                                 </ListBox.ItemTemplate>
                             </ListBox>
                             <TextBlock Classes="EmptyState"
-                                          Text="No presets are available. Built-in presets appear after the presets file loads."
+                                          Text="No presets are available. The default preset appears after the presets file loads."
                                           IsVisible="{Binding HasPresets, Converter={StaticResource InverseBool}}" />
                         </StackPanel>
 

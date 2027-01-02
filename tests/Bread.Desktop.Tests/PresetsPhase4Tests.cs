@@ -180,7 +180,7 @@ public class PresetsPhase4Tests
     }
 
     [Fact]
-    public void CopyPastePresetBindings_InPlaceCustomAndUniqueCopyForBuiltIn()
+    public void CopyPastePresetBindings_InPlaceWhenSelectedAndUniqueCopyWhenCleared()
     {
         using var fixture = new HostFixture();
         using var host = fixture.CreateHost();
@@ -228,25 +228,74 @@ public class PresetsPhase4Tests
         Assert.False(status.Last.IsError);
         Assert.Equal(0, changed);
 
-        // Pasting onto the built-in preset creates a unique custom copy and announces it.
-        vm.SelectedPresetItem = vm.PresetItems.Single(item => item.IsProtected);
+        // The default preset is editable: pasting with it selected replaces its bindings in place.
+        vm.SelectedPresetItem = vm.PresetItems.Single(item => item.Model.Name == "source");
         vm.CopyPresetBindingsCommand.Execute(null);
+        var defaultItem = vm.PresetItems.Single(item => item.Model.Name == "default");
+        vm.SelectedPresetItem = defaultItem;
         var countBefore = vm.PresetItems.Count;
+        vm.PastePresetBindingsCommand.Execute(null);
+        Assert.Equal(countBefore, vm.PresetItems.Count);
+        Assert.Equal(0, changed);
+        Assert.Same(defaultItem, vm.SelectedPresetItem);
+        Assert.Equal("default", vm.SelectedPreset?.Name);
+        var defaultButton = Assert.Single(defaultItem.Model.Buttons);
+        Assert.Equal((uint)XboxButton.B, defaultButton.Button);
+        Assert.Equal(InputKey.K, defaultButton.Key);
+        Assert.Equal("Pasted bindings from 'source' into preset 'default'.", status.Last.Message);
+        Assert.False(status.Last.IsError);
+
+        // With no selection, pasting creates a uniquely named preset copy.
+        vm.SelectedPresetItem = null;
         vm.PastePresetBindingsCommand.Execute(null);
         Assert.Equal(countBefore + 1, vm.PresetItems.Count);
         Assert.Equal(1, changed);
-        Assert.Equal("default copy", vm.SelectedPreset?.Name);
-        Assert.False(vm.SelectedPresetItem?.IsProtected ?? true);
-        Assert.Equal("Pasted preset 'default copy' as a new custom preset.", status.Last.Message);
+        Assert.Equal("source copy", vm.SelectedPreset?.Name);
+        Assert.Equal("Pasted preset 'source copy' as a new preset.", status.Last.Message);
+    }
 
-        vm.SelectedPresetItem = vm.PresetItems.Single(item => item.IsProtected && item.Model.Name == "default");
-        vm.PastePresetBindingsCommand.Execute(null);
-        Assert.Equal(countBefore + 2, vm.PresetItems.Count);
-        Assert.Equal(2, changed);
-        Assert.Equal("default copy 2", vm.SelectedPreset?.Name);
+    [Fact]
+    public void DirectionalBindings_AddDpadAndAxisAndRemoveThroughOtherBindings()
+    {
+        using var fixture = new HostFixture();
+        using var host = fixture.CreateHost();
+        var status = new StatusRecorder();
+        var vm = new PresetsViewModel(host, status.Report);
+        vm.NewPresetName = "directional";
+        vm.AddPresetCommand.Execute(null);
 
-        // A built-in preset cannot be overwritten in place.
-        Assert.Contains(vm.PresetItems, item => item.IsProtected && item.Model.Name == "default");
+        Assert.True(vm.CanAddDpadBinding);
+        Assert.True(vm.CanAddAxisBinding);
+
+        vm.NewDpadDirection = XboxDpadDirection.Left;
+        vm.NewKey = InputKey.J;
+        vm.AddDpadBindingCommand.Execute(null);
+        Assert.Contains(vm.SelectedPreset!.Dpads, binding =>
+            binding.Direction == (int)XboxDpadDirection.Left && binding.Key == InputKey.J);
+        Assert.Contains(vm.OtherBindings, row => row.Description.Contains("Left", StringComparison.Ordinal)
+            && row.Description.Contains("J", StringComparison.Ordinal));
+
+        vm.NewStickAxis = XboxAxis.Ry;
+        vm.NewAxisDirection = XboxAxisPosition.Min;
+        vm.NewKey = InputKey.L;
+        vm.AddAxisBindingCommand.Execute(null);
+        Assert.Contains(vm.SelectedPreset.Axes, binding =>
+            binding.Axis == (uint)XboxAxis.Ry
+            && binding.Value == (short)XboxAxisPosition.Min
+            && binding.Key == InputKey.L);
+        Assert.True(vm.HasUnsavedChanges);
+
+        var dpadRow = vm.OtherBindings.Single(row => row.Category == "D-pad" && row.Description.Contains("J", StringComparison.Ordinal));
+        Assert.True(dpadRow.CanRemove);
+        dpadRow.RemoveCommand!.Execute(null);
+        Assert.DoesNotContain(vm.SelectedPreset.Dpads, binding => binding.Key == InputKey.J);
+        var axisRow = vm.OtherBindings.Single(row => row.Category == "Axis" && row.Description.Contains("Ry", StringComparison.Ordinal));
+        axisRow.RemoveCommand!.Execute(null);
+        Assert.Empty(vm.SelectedPreset.Axes);
+
+        vm.NewKey = InputKey.None;
+        Assert.False(vm.CanAddDpadBinding);
+        Assert.False(vm.CanAddAxisBinding);
     }
 
     [Fact]
@@ -314,12 +363,9 @@ public class PresetsPhase4Tests
         vm.SelectedMappingProfileOption = vm.MappingProfileOptions.Single(option => option.ProfileId == "custom");
         Assert.Equal("custom", context.Host.ActiveMappingProfile.ProfileId);
 
-        var builtInButtons = vm.SelectedPreset!.Buttons.Count;
-        var statusCount = context.Status.Entries.Count;
-        Assert.False(vm.CopyProfileToPresetCommand.CanExecute(null));
-        vm.CopyProfileToPresetCommand.Execute(null);
-        Assert.Equal(statusCount, context.Status.Entries.Count);
-        Assert.Equal(builtInButtons, vm.SelectedPreset!.Buttons.Count);
+        // The seeded default preset is editable, so copying profile bindings is available for it.
+        Assert.Equal("default", vm.SelectedPreset?.Name);
+        Assert.True(vm.CopyProfileToPresetCommand.CanExecute(null));
 
         vm.NewPresetName = "beta";
         vm.AddPresetCommand.Execute(null);
@@ -346,9 +392,9 @@ public class PresetsPhase4Tests
         Assert.Empty(beta.Dpads);
         Assert.DoesNotContain(beta.Buttons, binding => binding.Key == InputKey.None);
 
-        // A built-in preset never becomes the destination.
-        vm.SelectedPresetItem = vm.PresetItems.Single(item => item.IsProtected);
-        Assert.False(vm.CopyProfileToPresetCommand.CanExecute(null));
+        // The editable default preset is also a valid destination.
+        vm.SelectedPresetItem = vm.PresetItems.Single(item => item.Model.Name == "default");
+        Assert.True(vm.CopyProfileToPresetCommand.CanExecute(null));
 
         // Dirty custom preset: refused prompt leaves content and dirty state untouched.
         vm.SelectedPresetItem = vm.PresetItems.Single(item => item.Model.Name == "beta");

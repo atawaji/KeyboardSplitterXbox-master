@@ -35,4 +35,24 @@ public sealed class HidShimOptions
     /// Gets how long a proxy invocation may run before it is terminated.
     /// </summary>
     public TimeSpan CommandTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Gets the directory where the first-party helper is installed. Defaults to
+    /// <c>%LocalAppData%\Bread\hidshim\bin</c>.
+    /// </summary>
+    public string? InstallDirectory { get; init; }
+
+    /// <summary>
+    /// Gets the directory containing the bundled helper artifacts
+    /// (<c>hidshim.exe</c> and <c>hidshim.manifest.json</c>). Defaults to a
+    /// <c>hidshim</c> folder beside the application executable.
+    /// </summary>
+    public string? BundledArtifactsDirectory { get; init; }
+
+    /// <summary>
+    /// Gets an optional provider used to suggest running applications or games as
+    /// masking-rule targets. Primarily used by tests; when omitted running processes
+    /// with visible windows are enumerated.
+    /// </summary>
+    public Func<IReadOnlyList<Core.Masking.HidShimProcessCandidate>>? ProcessCandidates { get; init; }
 }

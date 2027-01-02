@@ -278,10 +278,18 @@ public partial class ControllerVisualView : UserControl
             0.0,
             1.0);
 
+        var isStick = state.Definition.ControlType == ControllerControlType.Stick;
         foreach (var part in parts)
         {
             part.SetState(visualState);
-            part.SetPress(press);
+            if (isStick)
+            {
+                part.SetStick(state.AnalogX, state.AnalogY);
+            }
+            else
+            {
+                part.SetPress(press);
+            }
         }
     }
 

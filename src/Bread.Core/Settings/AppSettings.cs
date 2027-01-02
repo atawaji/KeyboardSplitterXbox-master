@@ -9,7 +9,7 @@ public sealed class GeneralSettings
 
     public bool StartMinimized { get; set; }
 
-    public bool MinimizeToTray { get; set; } = true;
+    public bool MinimizeToTray { get; set; }
 
     public bool CloseToTray { get; set; } = true;
 
@@ -18,13 +18,6 @@ public sealed class GeneralSettings
 
     /// <summary>UI language tag. Only <c>en-US</c> ships in this build.</summary>
     public string Language { get; set; } = AppSettings.DefaultLanguage;
-
-    /// <summary>
-    /// Shell density: <c>Simple</c> (guided navigation for new users) or <c>Expert</c>
-    /// (every page). Fresh profiles start Simple; profiles written before this field existed
-    /// are upgraded to Expert by <see cref="SettingsStore"/>.
-    /// </summary>
-    public string UiMode { get; set; } = AppSettings.DefaultUiMode;
 }
 
 /// <summary>Translation pipeline settings applied when the host is composed.</summary>
@@ -37,6 +30,16 @@ public sealed class PerformanceSettings
     public int MovementQueueCapacity { get; set; } = 64;
 
     public int StuckKeyTimeoutSeconds { get; set; } = 10;
+}
+
+/// <summary>Graphics rendering preferences applied when Avalonia starts.</summary>
+public sealed class RenderingPreferences
+{
+    /// <summary>
+    /// When enabled, Bread requests the high-performance/dedicated GPU for its Direct3D 11
+    /// rendering path and falls back to software rendering when no GPU context is available.
+    /// </summary>
+    public bool UseDedicatedGpu { get; set; }
 }
 
 /// <summary>Capture and raw input preferences applied at runtime/startup.</summary>
@@ -145,6 +148,19 @@ public sealed class IntegrationsPreferences
 }
 
 /// <summary>
+/// Persisted onboarding bar dismissals keyed by shell navigation page. Diagnostics pages are
+/// excluded from onboarding and never appear here; resetting clears the list so every
+/// non-diagnostic page shows its short guide again.
+/// </summary>
+public sealed class OnboardingPreferences
+{
+    public const int MaxDismissedPages = 64;
+    public const int MaxPageKeyLength = 64;
+
+    public List<string> DismissedPages { get; set; } = new();
+}
+
+/// <summary>
 /// Persisted application settings document. Every field has an explicit runtime consumer:
 /// startup/window/theme fields are read by the Desktop shell, performance fields shape the
 /// host's <see cref="SplitterOptions"/> at composition, and host/diagnostics fields are
@@ -155,9 +171,6 @@ public sealed class AppSettings
     public const int CurrentSchemaVersion = 1;
     public const string DefaultLanguage = "en-US";
     public const string DefaultUpdateChannel = "Stable";
-    public const string UiModeSimple = "Simple";
-    public const string UiModeExpert = "Expert";
-    public const string DefaultUiMode = UiModeSimple;
     public const int MinInputQueueCapacity = 16;
     public const int MaxInputQueueCapacity = 65536;
     public const int MinMovementQueueCapacity = 4;
@@ -177,6 +190,8 @@ public sealed class AppSettings
 
     public PerformanceSettings Performance { get; set; } = new();
 
+    public RenderingPreferences Rendering { get; set; } = new();
+
     public InputPreferences Input { get; set; } = new();
 
     public ProfilePreferences Profiles { get; set; } = new();
@@ -191,6 +206,8 @@ public sealed class AppSettings
 
     public IntegrationsPreferences Integrations { get; set; } = new();
 
+    public OnboardingPreferences Onboarding { get; set; } = new();
+
     /// <summary>Returns a detached copy safe to edit before validation and save.</summary>
     public AppSettings Clone() => new()
     {
@@ -203,7 +220,6 @@ public sealed class AppSettings
             CloseToTray = General.CloseToTray,
             Theme = General.Theme,
             Language = General.Language,
-            UiMode = General.UiMode,
         },
         Performance = new PerformanceSettings
         {
@@ -211,6 +227,10 @@ public sealed class AppSettings
             InputQueueCapacity = Performance.InputQueueCapacity,
             MovementQueueCapacity = Performance.MovementQueueCapacity,
             StuckKeyTimeoutSeconds = Performance.StuckKeyTimeoutSeconds,
+        },
+        Rendering = new RenderingPreferences
+        {
+            UseDedicatedGpu = Rendering.UseDedicatedGpu,
         },
         Input = new InputPreferences
         {
@@ -251,6 +271,10 @@ public sealed class AppSettings
             AutoStart = Integrations.AutoStart,
             TargetProcess = Integrations.TargetProcess,
         },
+        Onboarding = new OnboardingPreferences
+        {
+            DismissedPages = new List<string>(Onboarding.DismissedPages),
+        },
     };
 
     /// <summary>
@@ -262,6 +286,7 @@ public sealed class AppSettings
         var errors = new List<string>();
         General ??= new GeneralSettings();
         Performance ??= new PerformanceSettings();
+        Rendering ??= new RenderingPreferences();
         Input ??= new InputPreferences();
         Profiles ??= new ProfilePreferences();
         Diagnostics ??= new DiagnosticsPreferences();
@@ -272,6 +297,8 @@ public sealed class AppSettings
         Setup.TargetProcess ??= string.Empty;
         Integrations ??= new IntegrationsPreferences();
         Integrations.TargetProcess ??= string.Empty;
+        Onboarding ??= new OnboardingPreferences();
+        Onboarding.DismissedPages ??= new List<string>();
 
         if (SchemaVersion != CurrentSchemaVersion)
         {
@@ -286,12 +313,6 @@ public sealed class AppSettings
         if (!string.Equals(General.Language, DefaultLanguage, StringComparison.OrdinalIgnoreCase))
         {
             errors.Add($"Language '{General.Language}' is not supported; this build ships {DefaultLanguage}.");
-        }
-
-        if (!string.Equals(General.UiMode, UiModeSimple, StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(General.UiMode, UiModeExpert, StringComparison.OrdinalIgnoreCase))
-        {
-            errors.Add("UI mode must be Simple or Expert.");
         }
 
         if (Performance.InputQueueCapacity is < MinInputQueueCapacity or > MaxInputQueueCapacity)
@@ -356,6 +377,25 @@ public sealed class AppSettings
             errors.Add($"Integrations target process must be {IntegrationsPreferences.MaxTargetProcessLength} characters or fewer.");
         }
 
+        if (Onboarding.DismissedPages.Count > OnboardingPreferences.MaxDismissedPages)
+        {
+            errors.Add($"At most {OnboardingPreferences.MaxDismissedPages} onboarding pages can be dismissed.");
+        }
+
+        foreach (var page in Onboarding.DismissedPages)
+        {
+            if (string.IsNullOrWhiteSpace(page))
+            {
+                continue;
+            }
+
+            if (page.Length > OnboardingPreferences.MaxPageKeyLength)
+            {
+                errors.Add($"Onboarding page keys must be {OnboardingPreferences.MaxPageKeyLength} characters or fewer.");
+                break;
+            }
+        }
+
         var parsed = new Dictionary<HotkeyGesture, string>();
         foreach (var pair in Hotkeys.Bindings)
         {
@@ -392,12 +432,14 @@ public sealed class AppSettings
     /// <summary>Normalizes dictionary keys and gesture spellings after successful validation.</summary>
     public void Normalize()
     {
-        General.UiMode = string.Equals(General.UiMode, UiModeSimple, StringComparison.OrdinalIgnoreCase)
-            ? UiModeSimple
-            : UiModeExpert;
         Setup.TargetProcess = Setup.TargetProcess.Trim();
         Setup.ResumeStep = Math.Clamp(Setup.ResumeStep, SetupPreferences.WelcomeStep, SetupPreferences.MaxStepIndex);
         Integrations.TargetProcess = Integrations.TargetProcess.Trim();
+        Onboarding.DismissedPages = Onboarding.DismissedPages
+            .Select(page => page.Trim())
+            .Where(page => page.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
         Hotkeys.Bindings = new Dictionary<string, string>(Hotkeys.Bindings, StringComparer.OrdinalIgnoreCase);
         foreach (var key in Hotkeys.Bindings.Keys.ToList())
         {

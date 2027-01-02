@@ -44,6 +44,12 @@
                                   FontSize="12"
                                   TextTrimming="CharacterEllipsis"
                                   Text="{Binding CurrentKeyboardModelLabel}"  Classes="SecondaryText"/>
+                    <TextBlock Margin="0,2,0,0"
+                                  FontSize="12"
+                                  TextTrimming="CharacterEllipsis"
+                                  Text="{Binding RendererStatusText}"
+                                  ToolTip.Tip="Active 3D renderer. Enable the dedicated GPU option in Settings and restart Bread to prefer the high-performance adapter."
+                                  Classes="SecondaryText" />
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Vertical" Margin="16,0,0,0">

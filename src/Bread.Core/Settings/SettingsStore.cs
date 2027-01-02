@@ -108,14 +108,6 @@ public sealed class SettingsStore
     {
         var settings = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)
             ?? throw new InvalidDataException("Settings document is empty.");
-        if (!DocumentHasUiMode(json))
-        {
-            // Profiles written before the Simple/Expert split keep their existing full
-            // navigation; only a brand-new profile (no settings file) starts in Simple.
-            settings.General ??= new GeneralSettings();
-            settings.General.UiMode = AppSettings.UiModeExpert;
-        }
-
         if (!DocumentHasSection(json, "setup"))
         {
             // Profiles written before the setup wizard exist are already configured;
@@ -144,9 +136,6 @@ public sealed class SettingsStore
         return settings;
     }
 
-    private static bool DocumentHasUiMode(string json) =>
-        DocumentHasProperty(json, "general", "uiMode");
-
     private static bool DocumentHasSection(string json, string sectionName)
     {
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions
@@ -165,38 +154,6 @@ public sealed class SettingsStore
                 && property.Value.ValueKind == JsonValueKind.Object)
             {
                 return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool DocumentHasProperty(string json, string sectionName, string propertyName)
-    {
-        using var document = JsonDocument.Parse(json, new JsonDocumentOptions
-        {
-            AllowTrailingCommas = true,
-            CommentHandling = JsonCommentHandling.Skip,
-        });
-        if (document.RootElement.ValueKind != JsonValueKind.Object)
-        {
-            return false;
-        }
-
-        foreach (var property in document.RootElement.EnumerateObject())
-        {
-            if (!string.Equals(property.Name, sectionName, StringComparison.OrdinalIgnoreCase)
-                || property.Value.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-
-            foreach (var child in property.Value.EnumerateObject())
-            {
-                if (string.Equals(child.Name, propertyName, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
             }
         }
 
